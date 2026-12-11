@@ -18,6 +18,11 @@ OBD port, open the page in Chrome or Edge, and you get:
 npm start            # → http://localhost:8080  (no install needed, Node 18+)
 npm test             # parser unit tests
 ```
+### Hosting on GitHub Pages
+`.github/workflows/pages.yml` runs the tests and publishes `index.html`, `css/` and `js/` on every push to `main`.
+One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The site appears at `https://<user>.github.io/car-scan/`. Pages on a private repo needs GitHub Pro (or make the repo public).
+
 Or any static server on `localhost`/`https`. Web Serial & Web Bluetooth refuse plain `http://` on other hosts.
 
 1. Ignition on (engine running for live data).
