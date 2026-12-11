@@ -1,5 +1,7 @@
 import { SerialTransport, BleTransport } from './transport.js';
 import { SimulatorTransport } from './simulator.js';
+import { ReplayTransport } from './replay.js';
+import { initSelfTest } from './selftest.js';
 import { Elm327 } from './elm327.js';
 import {
   PIDS, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
@@ -104,6 +106,7 @@ function setEnabled() {
   diagnoseUi?.setEnabled(idle);
   modulesUi?.setEnabled(idle && !state.polling);
   faultScanUi?.setEnabled(idle && !state.polling);
+  selfTestUi?.setEnabled(idle && !state.polling);
   $('baud').disabled = c;
   $('ble-all').disabled = c;
 }
@@ -136,7 +139,8 @@ async function connect() {
   const kind = $('transport').value;
   const t = kind === 'serial' ? new SerialTransport(Number($('baud').value))
     : kind === 'ble' ? new BleTransport({ showAll: $('ble-all').checked })
-      : new SimulatorTransport();
+      : kind === 'replay' ? new ReplayTransport()
+        : new SimulatorTransport();
   setStatus('Connecting…');
   try {
     await t.connect();
@@ -750,7 +754,7 @@ function wire() {
   const syncTransport = () => {
     $('baud-wrap').hidden = $('transport').value !== 'serial';
     $('ble-all-wrap').hidden = $('transport').value !== 'ble';
-    localStorage.setItem('carscan.transport', $('transport').value);
+    if ($('transport').value !== 'replay') localStorage.setItem('carscan.transport', $('transport').value);
   };
   const savedTransport = localStorage.getItem('carscan.transport');
   if (savedTransport && [...$('transport').options].some((o) => o.value === savedTransport)) $('transport').value = savedTransport;
@@ -805,10 +809,49 @@ let measuring = null;
 let diagnoseUi = null;
 let modulesUi = null;
 let faultScanUi = null;
+let selfTestUi = null;
+
+/** Everything useful for reproducing a problem: report, settings, saved results, traffic log. */
+function buildDebugBundle() {
+  const ls = {};
+  for (const k of ['carscan.reports', 'carscan.udsProfile', 'carscan.backleak', 'carscan.clearLog', 'carscan.codingBackups', 'carscan.selftest']) {
+    try { ls[k] = JSON.parse(localStorage.getItem(k)); } catch { ls[k] = null; }
+  }
+  return {
+    app: 'car-scan',
+    created: new Date().toISOString(),
+    page: location.href,
+    userAgent: navigator.userAgent,
+    status: $('status').textContent,
+    settings: { engine: state.engine, transport: $('transport').value, batch: $('live-batch').checked },
+    supportedPids: state.supported ? [...state.supported] : null,
+    selfTest: state.lastSelfTest ?? ls['carscan.selftest'],
+    saved: ls,
+    traffic: state.traffic.slice(-50000),
+  };
+}
+
+function downloadDebugBundle() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(buildDebugBundle())], { type: 'application/json' }));
+  a.download = `car-scan-debug-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  a.click();
+  setStatus('Debug bundle downloaded. It includes your VIN and fault history, so only share it with someone you trust.', 'ok');
+}
 checkCompat();
 wire();
 applyEngine();
 initBackLeak($('backleak'));
+selfTestUi = initSelfTest({
+  elm: () => state.elm,
+  supported: () => state.supported,
+  setBusy: (b) => { state.busy = b; setEnabled(); },
+  setStatus,
+  transportLabel: () => state.transport?.label ?? '?',
+  saveSelfTest: (r) => { state.lastSelfTest = r; localStorage.setItem('carscan.selftest', JSON.stringify(r)); },
+});
+$('st-bundle').addEventListener('click', downloadDebugBundle);
+$('log-bundle').addEventListener('click', downloadDebugBundle);
 faultScanUi = initFaultScan({
   elm: () => state.elm,
   connected: () => state.connected,

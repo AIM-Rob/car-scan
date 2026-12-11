@@ -3,7 +3,13 @@
 A browser app for chasing a suspected **injector fault**. Plug an ELM327-compatible adapter into the
 OBD port, open the page in Chrome or Edge, and you get:
 
-- **Diagnose** (start here): two guided tests.
+- **Self-test** (first thing with a new adapter): about 20 s, read-only. Checks the adapter, battery voltage,
+  protocol, reply format and speed, the engine ECU's VW diagnostics, which per-cylinder injector values answer,
+  rail pressure, VW fault memory and other modules, then says which features will work. **Copy report** to
+  share it, or **Download debug bundle** (report, settings, saved results, traffic log).
+- **Replay a recorded session** (Adapter menu): feed a debug bundle or traffic-log CSV back through the app
+  to reproduce a real-car problem without the car.
+- **Diagnose**: two guided tests.
   - **Cold start test**, from a cold engine: checks the coolant sensor against air temperature, times
     the crank, then logs revs, per-cylinder deviation and rail pressure while it warms. Measures cold
     **idle hunting** and high idle, and spots a cylinder that misbehaves only when cold.
