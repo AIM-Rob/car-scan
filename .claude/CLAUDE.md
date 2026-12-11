@@ -52,6 +52,14 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `js/faultscan.js`: VW fault memory scan of all `MODULES` + per-module clear (falls back to extended session
   1003 if the module refuses) + re-check + clear history. `readEngineVwDtcs` feeds both Diagnose tests.
   `targetModule`/`restoreDefault` (in modules.js) are shared by the module list and the fault scan.
+- `js/selftest.js`: Self-test tab. Ordered checks (adapter ATI/AT@1/STI, ATRV, ATDPN, 0100, reply format,
+  010C timing, batch PIDs, VIN, engine 22F187/F189, injector DIDs 10FF/1105/1100/1104, extras 1139/121E/121F/
+  2046–2049, rail source, 1902FF, ATFCSH support, BCM multi-frame via targetModule). Pure `summariseSelfTest`
+  and `reportText`. Result saved in localStorage `carscan.selftest` and in the debug bundle.
+- `js/replay.js`: `ReplayTransport` replays a debug bundle (JSON with `.traffic`) or Traffic-log CSV:
+  per-command replies in recorded order (then repeats the last), unknown AT → OK, unknown request → NO DATA
+  (listed in `transport.misses`). **To debug a user's real-car problem: load their bundle via Adapter →
+  Replay a recorded session.** Debug bundle = `buildDebugBundle()` in app.js.
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.

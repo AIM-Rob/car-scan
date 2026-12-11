@@ -159,6 +159,8 @@ export class SimulatorTransport {
       if (cmd === 'ATZ') { this.hdr = '7DF'; return this._reply('\r\rELM327 v1.5 (simulator)\r\r>'); }
       if (cmd === 'ATRV') return this._reply(`${this._state().volts.toFixed(1)}V\r\r>`);
       if (cmd === 'ATDP') return this._reply('ISO 15765-4 (CAN 11/500)\r\r>');
+      if (cmd === 'ATDPN') return this._reply('A6\r\r>');
+      if (cmd === 'AT@1') return this._reply('Car Scan simulator\r\r>');
       if (cmd === 'ATI') return this._reply('ELM327 v1.5 (simulator)\r\r>');
       if (cmd === 'ATMA') return this._startMonitor();
       return this._reply('OK\r\r>');

@@ -25,6 +25,7 @@
           <option value="serial">USB (ELM327 / OBDLink)</option>
           <option value="ble">Bluetooth LE (Veepeak BLE+, ELM327 BLE)</option>
           <option value="sim">Simulator (no car)</option>
+          <option value="replay">Replay a recorded session…</option>
         </select>
       </label>
       <label id="ble-all-wrap" class="check" hidden title="List every nearby Bluetooth device, not just ones that look like OBD adapters"><input type="checkbox" id="ble-all"> Show all devices</label>
@@ -46,6 +47,7 @@
 
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="diagnose" aria-selected="true">Diagnose</button>
+    <button role="tab" data-tab="selftest" aria-selected="false">Self-test</button>
     <button role="tab" data-tab="live" aria-selected="false">Live data</button>
     <button role="tab" data-tab="dtc">Fault codes</button>
     <button role="tab" data-tab="uds">Per-cylinder (measuring values)</button>
@@ -99,6 +101,28 @@
       <table class="data">
         <thead><tr><th>When</th><th>Test</th><th>Verdict</th><th>Deviation cyl 1/2/3/4</th><th></th></tr></thead>
         <tbody id="dx-history"></tbody>
+      </table>
+    </section>
+
+    <!-- SELF-TEST -->
+    <section id="tab-selftest" class="tab" role="tabpanel" hidden>
+      <details class="banner info about" open>
+        <summary>Run this first with a new adapter</summary>
+        Checks what works with <em>this</em> adapter on <em>this</em> car, about 20 s, read-only: adapter type and battery voltage,
+        protocol, reply format and speed, the engine ECU's VW diagnostics, which per-cylinder injector values answer, rail pressure,
+        VW fault memory, and whether other modules can be reached. Ignition on is enough; the engine can be off.
+        <br>Then use <strong>Copy report</strong> and send it, or <strong>Download debug bundle</strong> (report, settings, saved
+        results and the traffic log) if something isn't right. A bundle can be replayed later with
+        <em>Adapter → Replay a recorded session</em> to reproduce the problem without the car.
+      </details>
+      <div class="toolbar">
+        <button id="st-run" class="primary" disabled>Run self-test</button>
+        <button id="st-copy" disabled>Copy report</button>
+        <button id="st-bundle">Download debug bundle</button>
+      </div>
+      <div id="st-summary"></div>
+      <table class="data st">
+        <tbody id="st-body"></tbody>
       </table>
     </section>
 
@@ -376,6 +400,7 @@
     <section id="tab-log" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="log-export">Export CSV</button>
+        <button id="log-bundle">Download debug bundle</button>
         <button id="log-clear">Clear</button>
         <span id="log-count" class="muted"></span>
       </div>
