@@ -6,9 +6,13 @@ export class Elm327 {
    * @param {object} opts
    * @param {(dir:'tx'|'rx'|'mon', text:string) => void} [opts.onTraffic]
    */
-  constructor(transport, { onTraffic = () => {} } = {}) {
+  constructor(transport, { onTraffic = () => {}, onEvent = () => {} } = {}) {
     this.t = transport;
     this.onTraffic = onTraffic;
+    // onEvent('reset' | 'stall' | 'recovered' | 'retry', detail): adapter health notifications.
+    this.onEvent = onEvent;
+    this.timeouts = 0;
+    this.initCmds = ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATAT1', 'ATSP6', 'ATCAF1'];
     this.buffer = '';
     this.pending = null;
     this.chain = Promise.resolve();
@@ -72,13 +76,38 @@ export class Elm327 {
    * switched first within the same queue slot, so concurrent callers can't interleave.
    */
   send(cmd, timeout = 4000, header = null) {
+    const compact = cmd.replace(/\s+/g, '').toUpperCase();
+    const isAt = compact.startsWith('AT');
     const run = async () => {
       if (header && header !== this.header) {
         await this._exec(`ATSH${header}`, 2000);
         this.header = header;
       }
-      const compact = cmd.replace(/\s+/g, '').toUpperCase();
-      const r = await this._exec(cmd, timeout);
+      let r;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          r = await this._exec(cmd, timeout);
+          if (this.timeouts >= 3) this.onEvent('recovered');
+          this.timeouts = 0;
+        } catch (e) {
+          if (/Timeout/.test(e.message) && ++this.timeouts >= 3) this.onEvent('stall', this.timeouts);
+          throw e;
+        }
+        // Drop an echoed command line (adapter ignored ATE0 or was reset).
+        r = r.split(/\r/).filter((l) => l.replace(/\s+/g, '').toUpperCase() !== compact).join('\r');
+        // Unsolicited reset: a voltage dip (cranking) can reboot the adapter, losing our settings.
+        if (compact !== 'ATZ' && compact !== 'ATWS' && /LV RESET|ELM327 v\d/i.test(r)) {
+          this.onEvent('reset');
+          await this._reapplySettings();
+          if (attempt === 0) continue;
+        }
+        // Transient bus/adapter hiccups: retry once.
+        if (!isAt && attempt === 0 && /^(STOPPED|BUFFER FULL|CAN ERROR|BUS BUSY|<RX ERROR)$/m.test(r)) {
+          this.onEvent('retry', r.trim());
+          continue;
+        }
+        break;
+      }
       if (compact.startsWith('ATSH')) this.header = compact.slice(4);
       if (compact === 'ATZ' || compact === 'ATD' || compact === 'ATWS') this.header = '7DF';
       return r;
@@ -88,12 +117,18 @@ export class Elm327 {
     return p;
   }
 
+  /** Re-send our configuration (inside the queue) after the adapter reset itself. */
+  async _reapplySettings() {
+    for (const c of this.initCmds) { try { await this._exec(c, 2000); } catch {} }
+    if (this.header && this.header !== '7DF') { try { await this._exec(`ATSH${this.header}`, 2000); } catch {} }
+  }
+
   /** Reset and configure for VW MQB (Golf Mk7): ISO 15765-4 CAN, 11-bit, 500 kbaud. */
   async init(log = () => {}) {
     const reset = await this.send('ATZ', 6000);
     const version = (reset.match(/ELM327[^\r\n>]*/i) || [reset.trim()])[0];
     log(`Adapter: ${version}`);
-    for (const cmd of ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATAT1', 'ATSP6', 'ATCAF1']) {
+    for (const cmd of this.initCmds) {
       const r = await this.send(cmd);
       if (!/OK/i.test(r)) log(`Warning: ${cmd} → ${r.trim()}`);
     }

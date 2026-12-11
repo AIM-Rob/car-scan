@@ -2,26 +2,62 @@
 
 const HEX2 = /^[0-9A-F]{2}$/;
 
+/** Adapter status/error words that can appear instead of (or around) data. */
+export const ELM_ERRORS = /^(NO DATA|CAN ERROR|BUS ERROR|BUS BUSY|DATA ERROR|<DATA ERROR|<RX ERROR|FB ERROR|BUFFER FULL|UNABLE TO CONNECT|STOPPED|LV RESET|ACT ALERT|ERR\d+|\?)$/;
+
 /**
  * Split raw ELM327 output into CAN frames.
- * Expects headers ON (ATH1) and spaces ON (ATS1), 11-bit CAN, e.g. "7E8 06 41 0C 1A F8 AA AA".
- * Returns { frames: [{id, bytes}], messages: [string] } where messages are non-frame lines
- * such as "NO DATA", "SEARCHING...", "CAN ERROR".
+ * Normal format (ATH1, ATS1, 11-bit CAN): "7E8 06 41 0C 1A F8 AA AA".
+ * Also tolerates clones that ignore settings:
+ *  - spaces off:   "7E8064100BE3FA813"            → frame with header
+ *  - headers off:  "41 0C 1A F8" / "410C1AF8"     → message with unknown ECU (ecu: null, no PCI byte)
+ *  - headers off, multi-frame: "014" then "0: 49 02 01 …", "1: …" → one message
+ * Returns { frames: [{id, bytes}], headerless: [{ecu:null, data}], messages: [string] }.
  */
 export function parseElmLines(text) {
   const frames = [];
+  const headerless = [];
   const messages = [];
+  let multi = null; // headerless multi-frame being collected
+  const flushMulti = () => {
+    if (multi) { headerless.push({ ecu: null, data: multi.data.slice(0, multi.len || multi.data.length) }); multi = null; }
+  };
   for (const raw of text.split(/[\r\n]+/)) {
-    const line = raw.replace(/>/g, '').trim();
+    // eslint-disable-next-line no-control-regex
+    const line = raw.replace(/>/g, '').replace(/[\x00-\x1f]/g, '').trim();
     if (!line) continue;
-    const parts = line.toUpperCase().split(/\s+/);
+    const up = line.toUpperCase();
+    const parts = up.split(/\s+/);
     if (/^[0-9A-F]{3}$/.test(parts[0]) && parts.length > 1 && parts.slice(1).every((p) => HEX2.test(p))) {
+      flushMulti();
       frames.push({ id: parts[0], bytes: parts.slice(1).map((h) => parseInt(h, 16)) });
+    } else if (parts.length === 1 && /^[0-9A-F]{3}(?:[0-9A-F]{2})+$/.test(up) && up.length >= 7) {
+      // spaces off, header on (odd length: 3-digit header + bytes)
+      flushMulti();
+      frames.push({ id: up.slice(0, 3), bytes: up.slice(3).match(/../g).map((h) => parseInt(h, 16)) });
+    } else if (parts.length === 1 && /^[0-9A-F]{3}$/.test(up)) {
+      // headers off: byte count line that starts a multi-frame answer
+      flushMulti();
+      multi = { len: parseInt(up, 16), data: [] };
+    } else if (/^[0-9A-F]:$/.test(parts[0]) && parts.slice(1).every((p) => HEX2.test(p))) {
+      multi ??= { len: 0, data: [] };
+      multi.data.push(...parts.slice(1).map((h) => parseInt(h, 16)));
+    } else if (/^[0-9A-F]:[0-9A-F]+$/.test(up) && up.length % 2 === 0) {
+      multi ??= { len: 0, data: [] };
+      multi.data.push(...up.slice(2).match(/../g).map((h) => parseInt(h, 16)));
+    } else if (parts.every((p) => HEX2.test(p)) && parts.length >= 2) {
+      flushMulti();
+      headerless.push({ ecu: null, data: parts.map((h) => parseInt(h, 16)) });
+    } else if (parts.length === 1 && /^(?:[0-9A-F]{2}){2,}$/.test(up) && !ELM_ERRORS.test(up)) {
+      flushMulti();
+      headerless.push({ ecu: null, data: up.match(/../g).map((h) => parseInt(h, 16)) });
     } else {
+      flushMulti();
       messages.push(line);
     }
   }
-  return { frames, messages };
+  flushMulti();
+  return { frames, headerless, messages };
 }
 
 /**
@@ -56,8 +92,13 @@ export function assembleIsoTp(frames) {
 
 /** Parse an ELM response into complete ISO-TP messages. */
 export function parseResponse(text) {
-  const { frames, messages } = parseElmLines(text);
-  return { messages: assembleIsoTp(frames), notes: messages };
+  const { frames, headerless, messages } = parseElmLines(text);
+  const notes = messages;
+  return {
+    messages: [...assembleIsoTp(frames), ...headerless],
+    notes,
+    errors: notes.filter((n) => ELM_ERRORS.test(n.toUpperCase()) && n.toUpperCase() !== 'NO DATA'),
+  };
 }
 
 /** Build ISO-TP frames (8 data bytes, padded with 0xAA) — used by the simulator. */
@@ -191,6 +232,35 @@ export function parseDtcs(messages, responseSid) {
 
 const DTC_TEXT = {
   P0087: 'Fuel rail/system pressure too low',
+  P0093: 'Fuel system large leak detected',
+  P0101: 'Mass air flow sensor range/performance',
+  P0116: 'Coolant temperature sensor range/performance',
+  P0117: 'Coolant temperature sensor low input',
+  P0118: 'Coolant temperature sensor high input',
+  P0190: 'Fuel rail pressure sensor circuit',
+  P0192: 'Fuel rail pressure sensor low input',
+  P0193: 'Fuel rail pressure sensor high input',
+  P0234: 'Turbo overboost',
+  P0299: 'Turbo underboost',
+  P0380: 'Glow plug/heater circuit A',
+  P0401: 'EGR flow insufficient',
+  P0402: 'EGR flow excessive',
+  P0403: 'EGR control circuit',
+  P0670: 'Glow plug control module circuit',
+  P0671: 'Glow plug cylinder 1 circuit',
+  P0672: 'Glow plug cylinder 2 circuit',
+  P0673: 'Glow plug cylinder 3 circuit',
+  P0674: 'Glow plug cylinder 4 circuit',
+  P0683: 'Glow plug control module communication',
+  P2002: 'Diesel particulate filter efficiency below threshold',
+  P2146: 'Injector group A supply voltage circuit',
+  P2149: 'Injector group B supply voltage circuit',
+  P2463: 'Diesel particulate filter soot accumulation',
+  U0100: 'Lost communication with engine ECU',
+  U0101: 'Lost communication with transmission ECU',
+  U0121: 'Lost communication with ABS module',
+  U0155: 'Lost communication with instrument cluster',
+  U1113: 'Function limitation due to fault messages received (VW: another module reported a fault)',
   P0088: 'Fuel rail/system pressure too high',
   P0089: 'Fuel pressure regulator performance',
   P0171: 'System too lean (bank 1)',

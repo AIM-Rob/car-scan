@@ -5,6 +5,7 @@ import { RailReader } from './rail.js';
 import { cylinderStats, railStats, checkConditions, diagnose, idleQuality, analyseColdStart, diagnoseCold } from './diagnose.js';
 import { LineChart } from './chart.js';
 import { assessBackLeak } from './backleak.js';
+import { toEvidence } from './vwdtc.js';
 
 const REPORTS = 'carscan.reports';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -190,8 +191,18 @@ export function initDiagnose(ctx) {
     step('codes', 'running', 'Reading…');
     ev.dtcList = (await ctx.fetchDtcs()).filter((d) => !d.error);
     ev.dtcs = ev.dtcList.map(({ code, type }) => ({ code, type }));
+    // VW fault memory of the engine ECU: manufacturer codes + active/intermittent status.
+    try {
+      const vw = await ctx.fetchVwEngineDtcs?.();
+      if (vw?.ok) {
+        ev.vwDtcs = vw.dtcs;
+        for (const d of vw.dtcs) ev.dtcList.push({ ecu: '7E8', type: `${d.state} (VW)`, code: d.full, desc: d.desc, vw: true });
+        ev.dtcs.push(...toEvidence(vw.dtcs));
+      }
+    } catch { /* ECU or adapter doesn't support it: OBD codes still count */ }
     ev.freeze = ev.dtcList.some((d) => d.type === 'Stored') ? await ctx.fetchFreezeFrame().catch(() => null) : null;
-    step('codes', ev.dtcs.length ? 'warn' : 'done', ev.dtcs.length ? [...new Set(ev.dtcList.map((d) => d.code))].join(', ') : 'No codes');
+    const shown = [...new Set(ev.dtcs.map((d) => d.code))];
+    step('codes', shown.length ? 'warn' : 'done', shown.length ? `${shown.join(', ')}${ev.vwDtcs ? ' (incl. VW fault memory)' : ''}` : 'No codes');
   }
 
   // ---- cold start test ----

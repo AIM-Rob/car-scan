@@ -13,10 +13,11 @@ import { parseCsv, csvToSeries } from './csvview.js';
 import { compareAfterClear } from './diagnose.js';
 import { initDiagnose } from './diagnose-ui.js';
 import { initModules } from './modules.js';
+import { initFaultScan, readEngineVwDtcs } from './faultscan.js';
 
 const $ = (id) => document.getElementById(id);
 const ECU_NAMES = { '7E8': 'Engine', '7E9': 'Gearbox', '7EA': 'ECU 7EA', '7EB': 'ECU 7EB' };
-const ecuName = (id) => ECU_NAMES[id] ? `${ECU_NAMES[id]} (${id})` : id;
+const ecuName = (id) => (id == null ? 'ECU' : ECU_NAMES[id] ? `${ECU_NAMES[id]} (${id})` : id);
 
 const savedEngine = localStorage.getItem('carscan.engine') || 'tdi';
 const presetFor = (engine) => (engine === 'tdi' ? DIESEL_PRESET : INJECTOR_PRESET);
@@ -102,6 +103,7 @@ function setEnabled() {
   measuring?.setEnabled(idle);
   diagnoseUi?.setEnabled(idle);
   modulesUi?.setEnabled(idle && !state.polling);
+  faultScanUi?.setEnabled(idle && !state.polling);
   $('baud').disabled = c;
   $('ble-all').disabled = c;
 }
@@ -139,7 +141,7 @@ async function connect() {
   try {
     await t.connect();
     state.transport = t;
-    state.elm = new Elm327(t, { onTraffic });
+    state.elm = new Elm327(t, { onTraffic, onEvent: onAdapterEvent });
     t.onClose(() => { if (state.connected) disconnect('Adapter disconnected.'); });
     const info = await state.elm.init((m) => setStatus(m));
     state.connected = true;
@@ -160,6 +162,13 @@ async function connect() {
     state.connected = false;
     setEnabled();
   }
+}
+
+function onAdapterEvent(type, detail) {
+  if (type === 'reset') setStatus('The adapter reset itself (often a voltage dip while cranking). Settings re-applied automatically.', 'ok');
+  if (type === 'stall') setStatus(`The adapter has stopped answering (${detail} timeouts in a row). Bluetooth may have dropped or the ignition is off. Check it, or Disconnect and Connect again.`, 'err');
+  if (type === 'recovered') setStatus('Adapter answering again.', 'ok');
+  if (type === 'retry') onTraffic('rx', `(retrying after "${detail}")`);
 }
 
 async function disconnect(msg = 'Disconnected.') {
@@ -494,6 +503,13 @@ async function readFreezeFrame() {
 const CLEAR_LOG = 'carscan.clearLog';
 const loadClearLog = () => { try { return JSON.parse(localStorage.getItem(CLEAR_LOG)) ?? []; } catch { return []; } };
 
+function addClearLog(entry) {
+  const log = loadClearLog();
+  log.unshift(entry);
+  localStorage.setItem(CLEAR_LOG, JSON.stringify(log.slice(0, 20)));
+  renderClearLog();
+}
+
 function renderClearLog() {
   const body = $('clear-log');
   const log = loadClearLog();
@@ -502,7 +518,7 @@ function renderClearLog() {
   for (const e of log) {
     const tr = document.createElement('tr');
     [new Date(e.date).toLocaleString(),
-      e.codes.map((c) => `${c.code} (${c.type.toLowerCase()})`).join(', ') || 'none',
+      `${e.module ? `module ${e.module}: ` : ''}${e.codes.map((c) => (e.module ? c.code : `${c.code} (${c.type.toLowerCase()})`)).join(', ') || 'none'}`,
       e.result ? `came back: ${e.result.returned.join(', ') || 'none'}` : ''].forEach((c) => { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); });
     body.appendChild(tr);
   }
@@ -788,10 +804,19 @@ function applyEngine() {
 let measuring = null;
 let diagnoseUi = null;
 let modulesUi = null;
+let faultScanUi = null;
 checkCompat();
 wire();
 applyEngine();
 initBackLeak($('backleak'));
+faultScanUi = initFaultScan({
+  elm: () => state.elm,
+  connected: () => state.connected,
+  idle: () => state.connected && !state.busy && !state.polling,
+  setBusy: (b) => { state.busy = b; setEnabled(); },
+  setStatus,
+  logClear: addClearLog,
+});
 modulesUi = initModules({
   elm: () => state.elm,
   connected: () => state.connected,
@@ -807,6 +832,7 @@ diagnoseUi = initDiagnose({
   supported: () => state.supported,
   fetchDtcs,
   fetchFreezeFrame,
+  fetchVwEngineDtcs: () => readEngineVwDtcs(state.elm),
   clearDtcs: () => clearDtcs(),
   setStatus,
   refresh: () => setEnabled(),

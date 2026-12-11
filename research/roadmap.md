@@ -4,7 +4,9 @@
 - [x] Clear & re-check with snapshot + clear history.
 - [x] Cold start test (owner's cold hunting symptom) + hot test, cross-referenced.
 - [x] Read-only module list + coding backup/compare (no coding writes, by design).
-- [ ] VW fault memory via UDS 0x19 on the engine ECU (manufacturer codes + status), clear via 0x14.
+- [x] VW fault memory via UDS 0x19 for all modules (manufacturer codes + status), clear via 0x14 with re-check.
+- [x] Adapter robustness: echo, retries, unsolicited reset, stall detection, spaces/headers-off replies.
+- [ ] VW freeze frame / extended data (0x19 04/06: occurrence count, mileage) for the engine's codes.
 
 - [x] Engine confirmed: 2014 1.6 TDI. Diesel preset + engine selector added.
 - [x] Per-cylinder measuring values (UDS 0x22) with OBDb candidate DIDs + DID scanner.

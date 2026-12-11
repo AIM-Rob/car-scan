@@ -53,7 +53,7 @@ export function parseReadDid(messages, did, ecu = '7E8') {
   const lo = parseInt(did.slice(2), 16);
   let negative = null;
   for (const m of messages) {
-    if (ecu && m.ecu !== ecu) continue;
+    if (ecu && m.ecu && m.ecu !== ecu) continue; // ecu null = adapter sent no headers
     const d = m.data;
     if (d[0] === 0x62 && d[1] === hi && d[2] === lo) return { ok: true, data: d.slice(3) };
     if (d[0] === 0x7f && d[1] === 0x22 && d[2] !== 0x78) negative = { ok: false, nrc: d[2], text: NRC[d[2]] ?? `NRC 0x${hex(d[2])}` };

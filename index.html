@@ -146,6 +146,20 @@
         <thead><tr><th>ECU</th><th>Type</th><th>Code</th><th>Meaning</th></tr></thead>
         <tbody id="dtc-body"><tr><td colspan="4" class="muted">Not read yet.</td></tr></tbody>
       </table>
+      <h3>VW fault memory (all modules)</h3>
+      <p class="muted">What VCDS/OBDeleven show: each module's own fault list with the failure detail (e.g. <code>P0269 00</code>) and
+        whether it's <em>active</em> now or <em>intermittent</em>. Includes manufacturer codes the generic list above can't see.
+        Ignition on; takes about 30 s.</p>
+      <div class="toolbar">
+        <button id="vw-scan" class="primary" disabled>Scan all modules</button>
+        <button id="vw-clear-all" class="danger" disabled>Clear all & re-check…</button>
+        <span id="vw-summary" class="muted"></span>
+      </div>
+      <table class="data">
+        <thead><tr><th>Module</th><th>Code</th><th>Meaning</th><th>Status</th><th></th></tr></thead>
+        <tbody id="vw-body"></tbody>
+      </table>
+
       <h3>Freeze frame</h3>
       <p id="ff-title" class="muted">Read codes to see the engine conditions saved when the first stored fault set.</p>
       <table class="data ff">

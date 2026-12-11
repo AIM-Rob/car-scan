@@ -20,6 +20,8 @@ OBD port, open the page in Chrome or Edge, and you get:
 - **Fault codes**: stored, pending and permanent, from every responding ECU, with descriptions for
   injector/misfire/fuelling codes, plus the **freeze frame** (engine conditions when the fault set).
   **Clear & re-check** saves a snapshot first, then reports which codes came back. Clear history is kept.
+  **VW fault memory (all modules)**: a VCDS-style scan of every module's own fault list (e.g. `P0269 00`,
+  active vs intermittent, manufacturer codes), with clear & re-check per module or all at once.
 - **Per-cylinder (measuring values)**: reads VW engine-ECU data over UDS. Includes a ready-made
   **Golf Mk7 TDI profile** (injection quantity deviation per cylinder, from the open OBDb database),
   a side-by-side cylinder comparison that flags outliers, CSV logging, and a DID scanner/change finder.
