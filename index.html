@@ -44,7 +44,8 @@
   <div id="compat" class="banner warn" hidden></div>
 
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="live" aria-selected="true">Live data</button>
+    <button role="tab" data-tab="diagnose" aria-selected="true">Diagnose</button>
+    <button role="tab" data-tab="live" aria-selected="false">Live data</button>
     <button role="tab" data-tab="dtc">Fault codes</button>
     <button role="tab" data-tab="uds">Per-cylinder (measuring values)</button>
     <button role="tab" data-tab="misfire">Misfires (petrol)</button>
@@ -54,8 +55,53 @@
   </nav>
 
   <main>
+    <!-- DIAGNOSE -->
+    <section id="tab-diagnose" class="tab" role="tabpanel">
+      <details class="banner info about" open>
+        <summary>How the injector checks work</summary>
+        Two tests. Each gathers the evidence a mechanic would look at and weighs it per cylinder.
+        <br><strong>Cold start test</strong>: run it after the car has sat 6+ hours, <em>before</em> starting the engine. It checks the
+        coolant sensor agrees with the air temperature, times the crank, then logs revs, each cylinder's <em>injection quantity
+        deviation</em> and rail pressure as it warms. It measures idle hunting and high idle, and shows whether one cylinder misbehaves
+        only when cold. Cold-only problems point at that cylinder's glow plug or a sticking injector.
+        <br><strong>Hot test</strong>: after a drive, at warm idle. Most reliable per-cylinder numbers, plus rail pressure and your
+        latest back-leak test. If you've done both, each report compares with the other.
+        <br><strong>Before you start:</strong> parked, handbrake on, neutral, A/C and lights off, hands and feet off the controls.
+        Read-only unless you press <em>Clear codes</em>.
+      </details>
+      <div class="toolbar">
+        <fieldset class="seg" aria-label="Test">
+          <label><input type="radio" name="dx-mode" value="cold"> Cold start test</label>
+          <label><input type="radio" name="dx-mode" value="hot" checked> Hot test</label>
+        </fieldset>
+        <button id="dx-run" class="primary" disabled>Run check</button>
+        <button id="dx-skip" hidden>Run anyway (not warm yet)</button>
+        <button id="dx-stop" hidden>Stop logging &amp; analyse</button>
+        <label class="dx-hot-opt">Sample for
+          <select id="dx-seconds"><option value="20">20 s</option><option value="30" selected>30 s</option><option value="60">60 s</option></select>
+        </label>
+        <label class="check dx-hot-opt"><input type="checkbox" id="dx-rev" checked> Include 2500 rpm rev test (rail pressure)</label>
+        <label class="dx-cold-opt" hidden>Log for
+          <select id="dx-cold-duration">
+            <option value="120">2 min</option>
+            <option value="300" selected>5 min</option>
+            <option value="600">10 min</option>
+            <option value="warm">until 80 °C (max 20 min)</option>
+          </select>
+        </label>
+      </div>
+      <ol id="dx-steps" class="dx-steps"></ol>
+      <div id="dx-live" class="charts dx-live" hidden></div>
+      <div id="dx-report" class="dx-report" hidden></div>
+      <h3>Previous checks</h3>
+      <table class="data">
+        <thead><tr><th>When</th><th>Test</th><th>Verdict</th><th>Deviation cyl 1/2/3/4</th><th></th></tr></thead>
+        <tbody id="dx-history"></tbody>
+      </table>
+    </section>
+
     <!-- LIVE DATA -->
-    <section id="tab-live" class="tab" role="tabpanel">
+    <section id="tab-live" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="live-start" class="primary" disabled>Start logging</button>
         <button id="preset-injector">Injector preset</button>
@@ -89,8 +135,9 @@
     <section id="tab-dtc" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="dtc-read" class="primary" disabled>Read all codes</button>
-        <button id="dtc-clear" class="danger" disabled>Clear codes…</button>
+        <button id="dtc-clear" class="danger" disabled>Clear codes & re-check…</button>
       </div>
+      <div id="clear-result" class="banner info" role="status" hidden></div>
       <p class="muted">Reads generic OBD-II codes from every ECU that answers on the diagnostic bus (engine = 7E8, gearbox = 7E9).
         Manufacturer codes stored only in VW-specific memory need VCDS/OBDeleven.</p>
       <table class="data">
@@ -101,6 +148,12 @@
       <p id="ff-title" class="muted">Read codes to see the engine conditions saved when the first stored fault set.</p>
       <table class="data ff">
         <tbody id="ff-body"></tbody>
+      </table>
+      <h3>Clear history</h3>
+      <p class="muted">Every clear saves a snapshot of the codes and freeze frame first, so nothing is lost.</p>
+      <table class="data">
+        <thead><tr><th>When</th><th>Codes before clearing</th><th>Result</th></tr></thead>
+        <tbody id="clear-log"></tbody>
       </table>
     </section>
 

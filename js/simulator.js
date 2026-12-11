@@ -11,8 +11,16 @@ export class SimulatorTransport {
     this._data = () => {};
     this._close = () => {};
     this.t0 = performance.now();
-    this.codes = [0x0303, 0x0171];
-    this.pendingCodes = [0x0303];
+    // ?sim=warm starts with a fully warm engine (handy for trying the Diagnose check).
+    const mode = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sim') : null;
+    this.warm = mode === 'warm';
+    // ?sim=cold: cold engine, switched off. It "starts" after the app has polled RPM a few times
+    // while waiting for you to start it, then hunts at idle until it warms up.
+    this.cold = mode === 'cold';
+    this.engineStart = null;
+    this.offPolls = 0;
+    this.codes = [0x0269, 0x0303]; // cyl 3 contribution + misfire: an active injector fault
+    this.pendingCodes = [0x0269];
     this.misfire = { 0xa2: 2, 0xa3: 1, 0xa4: 37, 0xa5: 0 };
     this.monitorTimer = null;
   }
@@ -38,21 +46,43 @@ export class SimulatorTransport {
 
   _send(id, data) { this._reply(`${this._frames(id, data)}\r\r>`); }
 
+  _coldState() {
+    const now = performance.now();
+    const noise = (a) => (Math.random() - 0.5) * a;
+    const base = { t: (now - this.t0) / 1000, load: 20, maf: 4, lambda: 1, timing: 4, tps: 0, stft: 0, ltft: 0, iat: 7, volts: 12.4, railSag: 0, dev3: 4.6 };
+    if (this.engineStart == null) return { ...base, rpm: 0, coolant: 6, rail: 0, volts: 12.4 };
+    const since = (now - this.engineStart) / 1000;
+    if (since < 1.6) return { ...base, rpm: 200 + noise(60), coolant: 6, rail: 150 * since, volts: 10.2 };
+    const r = since - 1.6;
+    const coolant = Math.min(90, 6 + r * 0.5);
+    let rpm;
+    if (r < 4) rpm = 1450 - (450 * r) / 4;
+    else if (coolant < 40) rpm = 980 + Math.sin(r * 1.4) * 160 + noise(30);
+    else if (coolant < 70) rpm = 900 + Math.sin(r * 1.4) * 50 + noise(20);
+    else rpm = 830 + noise(20);
+    return {
+      ...base, rpm, coolant, volts: 14.1 + noise(0.1),
+      rail: 290 + noise(6), railSag: coolant < 40 ? 30 : 0,
+      dev3: coolant < 40 ? 4.6 : coolant < 70 ? 3.4 : 2.4,
+    };
+  }
+
   _state() {
+    if (this.cold) return this._coldState();
     const t = (performance.now() - this.t0) / 1000;
-    const rev = Math.max(0, Math.sin(t / 6)) ** 3; // occasional blips of throttle
+    const rev = this.warm ? 0 : Math.max(0, Math.sin(t / 15)) ** 40; // steady idle (rare blip unless warm test mode)
     const rpm = 780 + rev * 2200 + (Math.random() - 0.5) * 40 - (Math.random() < 0.08 ? 90 : 0);
     // Cylinder 3 runs lean, so the ECU adds fuel overall.
     this.misfire[0xa4] += Math.random() < 0.01 ? 1 : 0;
     return {
       t, rpm,
       load: 22 + rev * 50 + Math.random() * 2,
-      coolant: Math.min(90, 40 + t * 0.8),
+      coolant: this.warm ? 88 + Math.min(2, t / 60) : Math.min(90, 40 + t * 0.8),
       stft: 6 + Math.sin(t * 1.7) * 4 + (Math.random() - 0.5) * 3,
       ltft: 9.4,
       maf: 3.2 + rev * 18,
       lambda: 1 + Math.sin(t * 2.3) * 0.02 + (Math.random() < 0.08 ? 0.06 : 0),
-      rail: 48 + rev * 90 + Math.random() * 3,
+      rail: 280 + rev * 900 + (Math.random() - 0.5) * 6, // diesel common-rail, bar
       timing: 8 + rev * 18 + (Math.random() - 0.5) * 2,
       tps: 14 + rev * 40,
       volts: 14.1 + (Math.random() - 0.5) * 0.1,
@@ -73,11 +103,11 @@ export class SimulatorTransport {
       case 0x0c: return u16(s.rpm * 4);
       case 0x0d: return [0];
       case 0x0e: return u8((s.timing + 64) * 2);
-      case 0x0f: return u8(28 + 40);
+      case 0x0f: return u8((s.iat ?? 28) + 40);
       case 0x10: return u16(s.maf * 100);
       case 0x11: return u8(s.tps * 255 / 100);
       case 0x1f: return u16(s.t);
-      case 0x23: return u16(s.rail * 10);
+      case 0x23: return u16((s.rail - (s.railSag ?? 0)) * 10);
       case 0x33: return [101];
       case 0x34: return [...u16(s.lambda * 32768), 0x80, 0x00];
       case 0x42: return u16(s.volts * 1000);
@@ -111,6 +141,9 @@ export class SimulatorTransport {
     if (!/^[0-9A-F]+$/.test(cmd) || cmd.length % 2) return this._reply('?\r\r>');
     const b = cmd.match(/../g).map((h) => parseInt(h, 16));
     const [sid, pid] = b;
+    if (sid === 0x01 && this.cold && this.engineStart == null && b.slice(1).includes(0x0c) && ++this.offPolls >= 12) {
+      this.engineStart = performance.now();
+    }
     if (sid === 0x01) {
       if ([0x00, 0x20, 0x40, 0x60].includes(pid)) return this._send('7E8', [0x41, pid, ...this._supported(pid)]);
       const out = [0x41];
@@ -128,6 +161,9 @@ export class SimulatorTransport {
     if (sid === 0x04) {
       this.codes = []; this.pendingCodes = [];
       for (const k of Object.keys(this.misfire)) this.misfire[k] = 0;
+      this.frozen = null;
+      // The injector is still bad, so the ECU re-detects it almost immediately.
+      setTimeout(() => { this.codes = [0x0269]; this.pendingCodes = [0x0269]; }, 1500);
       return this._send('7E8', [0x44]);
     }
     if (sid === 0x06 && pid >= 0xa1 && pid <= 0xa5) {
@@ -163,7 +199,7 @@ export class SimulatorTransport {
     else if (did === 0xf189) data = ascii('SIM1');
     else if ((did >> 8) === 0xf4) data = this._encodePid(did & 0xff);
     else if ([0x10ff, 0x1105, 0x1100, 0x1104].includes(did)) {
-      const base = { 0x10ff: -0.2, 0x1105: 0.3, 0x1100: 2.4, 0x1104: -0.4 }[did];
+      const base = { 0x10ff: -0.2, 0x1105: 0.3, 0x1100: this._state().dev3 ?? 2.4, 0x1104: -0.4 }[did];
       const v = Math.round((base + (Math.random() - 0.5) * 0.1) * 100) & 0xffff;
       data = [v >> 8, v & 0xff];
     } else if (did === 0x121e) {

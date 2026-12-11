@@ -10,6 +10,8 @@ import { initMeasuring } from './measuring.js';
 import { RailReader } from './rail.js';
 import { initBackLeak } from './backleak.js';
 import { parseCsv, csvToSeries } from './csvview.js';
+import { compareAfterClear } from './diagnose.js';
+import { initDiagnose } from './diagnose-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const ECU_NAMES = { '7E8': 'Engine', '7E9': 'Gearbox', '7EA': 'ECU 7EA', '7EB': 'ECU 7EB' };
@@ -97,6 +99,7 @@ function setEnabled() {
   $('transport').disabled = c;
   document.body.classList.toggle('connected', c);
   measuring?.setEnabled(idle);
+  diagnoseUi?.setEnabled(idle);
   $('baud').disabled = c;
 }
 
@@ -160,6 +163,7 @@ async function disconnect(msg = 'Disconnected.') {
   try { await state.transport?.disconnect(); } catch {}
   state.elm = null;
   measuring?.onDisconnect();
+  diagnoseUi?.onDisconnect();
   setStatus(msg);
   $('live-start').textContent = 'Start logging';
   $('can-start').textContent = 'Start monitor';
@@ -404,71 +408,152 @@ function exportLive() {
 
 // ---------- DTCs ----------
 
-async function readDtcs() {
-  const body = $('dtc-body');
-  body.innerHTML = '<tr><td colspan="4" class="muted">Reading…</td></tr>';
-  const rows = [];
-  state.dtcCodes = [];
+/** Read stored, pending and permanent codes from every ECU. Returns [{ecu, type, code, desc}] (+ errors). */
+async function fetchDtcs() {
+  const out = [];
   for (const [mode, sid, type] of [['03', 0x43, 'Stored'], ['07', 0x47, 'Pending'], ['0A', 0x4a, 'Permanent']]) {
     try {
       const r = parseResponse(await obd(mode, 8000));
       for (const { ecu, codes } of parseDtcs(r.messages, sid)) {
-        for (const code of codes) { rows.push([ecuName(ecu), type, code, describeDtc(code)]); state.dtcCodes.push(code); }
+        for (const code of codes) out.push({ ecu, type, code, desc: describeDtc(code) });
       }
-    } catch (e) { rows.push(['–', type, 'error', e.message]); }
+    } catch (e) { out.push({ ecu: '–', type, code: 'error', desc: e.message, error: true }); }
   }
+  return out;
+}
+
+async function readDtcs() {
+  const body = $('dtc-body');
+  body.innerHTML = '<tr><td colspan="4" class="muted">Reading…</td></tr>';
+  const list = await fetchDtcs();
+  state.dtcList = list.filter((d) => !d.error);
+  state.dtcCodes = state.dtcList.map((d) => d.code);
   body.innerHTML = '';
-  if (!rows.length) body.innerHTML = '<tr><td colspan="4">No fault codes reported.</td></tr>';
-  for (const r of rows) {
+  if (!list.length) body.innerHTML = '<tr><td colspan="4">No fault codes reported.</td></tr>';
+  for (const d of list) {
     const tr = document.createElement('tr');
-    r.forEach((c, i) => { const td = document.createElement('td'); td.textContent = c || (i === 3 ? 'Look up this code for VW' : ''); tr.appendChild(td); });
+    [ecuName(d.ecu), d.type, d.code, d.desc || 'Look up this code for VW'].forEach((c) => { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); });
     body.appendChild(tr);
   }
   renderAssessment();
-  if (rows.some((r) => r[1] === 'Stored')) {
+  if (list.some((d) => d.type === 'Stored' && !d.error)) {
     try { await readFreezeFrame(); } catch (e) { $('ff-title').textContent = `Freeze frame: ${e.message}`; }
   } else {
     $('ff-title').textContent = 'No stored codes, so no freeze frame.';
     $('ff-body').innerHTML = '';
   }
+  return list;
 }
 
-async function readFreezeFrame() {
-  const body = $('ff-body');
-  const title = $('ff-title');
-  body.innerHTML = '<tr><td colspan="2" class="muted">Reading…</td></tr>';
+/** Read freeze frame 0. Returns { dtc, ecu, items: [{name, value}] } or { dtc: null }. */
+async function fetchFreezeFrame() {
   const head = decodeFreezeFrame(0x02, parseResponse(await obd('020200', 6000)).messages);
-  if (!head?.dtc) {
-    title.textContent = 'No freeze frame stored.';
-    body.innerHTML = '';
-    return;
-  }
-  title.textContent = `Engine conditions at the moment ${head.dtc}${describeDtc(head.dtc) ? ` (${describeDtc(head.dtc)})` : ''} was stored (frame 0, ${ecuName(head.ecu)}):`;
+  if (!head?.dtc) return { dtc: null, items: [] };
   let supported = null;
   try {
     const m = parseResponse(await obd('020000', 6000)).messages.find((x) => x.data[0] === 0x42 && x.data[1] === 0x00);
     if (m) supported = new Set(decodeSupported(0x00, m.data.slice(3)));
   } catch {}
-  body.innerHTML = '';
+  const items = [];
   for (const pid of FREEZE_PIDS) {
     if (supported && !supported.has(pid)) continue;
     let d = null;
     try { d = decodeFreezeFrame(pid, parseResponse(await obd(`02${hex(pid)}00`)).messages); } catch {}
     if (!d) continue;
     const def = PIDS[pid];
-    const tr = document.createElement('tr');
-    const val = def.format ? def.format(d.value) : `${+d.value.toFixed(2)}${def.unit ? ` ${def.unit}` : ''}`;
-    [def.name, val].forEach((c, i) => { const td = document.createElement('td'); td.textContent = c; if (i) td.className = 'num'; tr.appendChild(td); });
-    body.appendChild(tr);
+    items.push({ pid, name: def.name, raw: d.value, value: def.format ? def.format(d.value) : `${+d.value.toFixed(2)}${def.unit ? ` ${def.unit}` : ''}` });
   }
-  if (!body.children.length) body.innerHTML = '<tr><td colspan="2" class="muted">The ECU stored a freeze frame but returned no parameters.</td></tr>';
+  return { dtc: head.dtc, ecu: head.ecu, items };
 }
 
-async function clearDtcs() {
-  if (!confirm('Clear all fault codes and readiness monitors?\n\nThis also erases freeze-frame data and the misfire counters. Note the codes first. The engine must be OFF with ignition ON.')) return;
-  const r = await obd('04', 8000);
-  setStatus(/44/.test(r) ? 'Fault codes cleared.' : `Clear request answered: ${r.trim()}`, /44/.test(r) ? 'ok' : 'err');
-  await readDtcs();
+async function readFreezeFrame() {
+  const body = $('ff-body');
+  const title = $('ff-title');
+  body.innerHTML = '<tr><td colspan="2" class="muted">Reading…</td></tr>';
+  const ff = await fetchFreezeFrame();
+  state.freeze = ff;
+  if (!ff.dtc) { title.textContent = 'No freeze frame stored.'; body.innerHTML = ''; return ff; }
+  title.textContent = `Engine conditions at the moment ${ff.dtc}${describeDtc(ff.dtc) ? ` (${describeDtc(ff.dtc)})` : ''} was stored (frame 0, ${ecuName(ff.ecu)}):`;
+  body.innerHTML = '';
+  for (const it of ff.items) {
+    const tr = document.createElement('tr');
+    [it.name, it.value].forEach((c, i) => { const td = document.createElement('td'); td.textContent = c; if (i) td.className = 'num'; tr.appendChild(td); });
+    body.appendChild(tr);
+  }
+  if (!ff.items.length) body.innerHTML = '<tr><td colspan="2" class="muted">The ECU stored a freeze frame but returned no parameters.</td></tr>';
+  return ff;
+}
+
+const CLEAR_LOG = 'carscan.clearLog';
+const loadClearLog = () => { try { return JSON.parse(localStorage.getItem(CLEAR_LOG)) ?? []; } catch { return []; } };
+
+function renderClearLog() {
+  const body = $('clear-log');
+  const log = loadClearLog();
+  body.innerHTML = '';
+  if (!log.length) { body.innerHTML = '<tr><td colspan="3" class="muted">No codes cleared from this browser yet.</td></tr>'; return; }
+  for (const e of log) {
+    const tr = document.createElement('tr');
+    [new Date(e.date).toLocaleString(),
+      e.codes.map((c) => `${c.code} (${c.type.toLowerCase()})`).join(', ') || 'none',
+      e.result ? `came back: ${e.result.returned.join(', ') || 'none'}` : ''].forEach((c) => { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); });
+    body.appendChild(tr);
+  }
+}
+
+/**
+ * Clear codes safely: snapshot codes + freeze frame first, send mode 04, wait, re-read and
+ * report which codes came straight back (= fault still active).
+ */
+async function clearDtcs({ skipConfirm = false } = {}) {
+  const out = $('clear-result');
+  out.hidden = false;
+  out.className = 'banner info';
+  out.textContent = 'Saving a snapshot of the current codes…';
+  const before = (await fetchDtcs()).filter((d) => !d.error);
+  const ff = before.some((d) => d.type === 'Stored') ? await fetchFreezeFrame().catch(() => null) : null;
+  const clearable = before.filter((d) => d.type !== 'Permanent');
+  const unique = [...new Map(clearable.map((d) => [d.code, d])).values()];
+  if (!skipConfirm && !confirm(`Clear ${unique.length} fault code(s)?\n\n${unique.map((d) => `${d.code} ${d.desc}`).join('\n') || '(none stored)'}\n\n`
+    + 'A snapshot (codes + freeze frame) is saved in this browser first. Clearing also resets readiness monitors, so an MOT/emissions test straight after will fail until you have driven a while.\n\nEngine OFF, ignition ON.')) {
+    out.hidden = true;
+    return null;
+  }
+  const entry = { date: Date.now(), codes: before.map(({ code, type, desc, ecu }) => ({ code, type, desc, ecu })), freeze: ff };
+  const log = loadClearLog();
+  log.unshift(entry);
+  localStorage.setItem(CLEAR_LOG, JSON.stringify(log.slice(0, 20)));
+
+  out.textContent = 'Clearing…';
+  const r = parseResponse(await obd('04', 8000));
+  const ok = r.messages.some((m) => m.data[0] === 0x44);
+  const neg = r.messages.find((m) => m.data[0] === 0x7f && m.data[1] === 0x04);
+  if (!ok) {
+    out.className = 'banner warn';
+    out.textContent = neg?.data[2] === 0x22
+      ? 'The engine ECU refused to clear: conditions not correct. Switch the engine OFF (ignition ON) and try again.'
+      : `The ECU did not confirm the clear (${r.notes.join(' ') || 'no reply'}).`;
+    renderClearLog();
+    return null;
+  }
+  out.textContent = 'Cleared. Waiting 3 s, then re-reading to see what comes back…';
+  await new Promise((res) => setTimeout(res, 3000));
+  const after = (await readDtcs()).filter((d) => !d.error);
+  const res = compareAfterClear(clearable, after.filter((d) => d.type !== 'Permanent'));
+  entry.result = res;
+  log[0] = entry;
+  localStorage.setItem(CLEAR_LOG, JSON.stringify(log.slice(0, 20)));
+  renderClearLog();
+  const perm = after.filter((d) => d.type === 'Permanent').map((d) => d.code);
+  const lines = [];
+  if (res.cleared.length) lines.push(`Cleared: ${res.cleared.join(', ')}.`);
+  if (res.returned.length) lines.push(`Came straight back: ${res.returned.join(', ')}. The fault is still active, so clearing won't fix it.`);
+  if (res.new.length) lines.push(`New since clearing: ${res.new.join(', ')}.`);
+  if (perm.length) lines.push(`Permanent code(s) ${perm.join(', ')} can't be cleared by any scan tool. They clear themselves once the ECU's own self-test passes on later drives.`);
+  if (!res.returned.length) lines.push('Some faults only come back once the engine has run or after a drive. Re-read after your next drive.');
+  out.className = res.returned.length ? 'banner warn' : 'banner info';
+  out.textContent = lines.join(' ');
+  return { before, after, ...res };
 }
 
 // ---------- misfires ----------
@@ -669,6 +754,7 @@ function wire() {
   $('review-close').addEventListener('click', closeReview);
   $('dtc-read').addEventListener('click', () => readDtcs().catch((e) => setStatus(e.message, 'err')));
   $('dtc-clear').addEventListener('click', () => clearDtcs().catch((e) => setStatus(e.message, 'err')));
+  renderClearLog();
   $('mf-read').addEventListener('click', () => readMisfires().catch((e) => setStatus(e.message, 'err')));
   $('mf-auto').addEventListener('change', toggleMfAuto);
   $('can-start').addEventListener('click', () => toggleCan().catch((e) => setStatus(e.message, 'err')));
@@ -685,10 +771,23 @@ function applyEngine() {
 }
 
 let measuring = null;
+let diagnoseUi = null;
 checkCompat();
 wire();
 applyEngine();
 initBackLeak($('backleak'));
+diagnoseUi = initDiagnose({
+  obd: (cmd, t) => obd(cmd, t),
+  elm: () => state.elm,
+  connected: () => state.connected,
+  engine: () => state.engine,
+  supported: () => state.supported,
+  fetchDtcs,
+  fetchFreezeFrame,
+  clearDtcs: () => clearDtcs(),
+  setStatus,
+  refresh: () => setEnabled(),
+});
 measuring = initMeasuring({
   elm: () => state.elm,
   connected: () => state.connected,

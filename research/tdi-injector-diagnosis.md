@@ -42,6 +42,25 @@ Captured healthy-car values from OBDb's tests sit between about −1.5 and +0.3.
 
 The app ships these as `profiles/golf-mk7-tdi.json` (**Load Golf Mk7 TDI profile** button).
 
+## Cold running: hunting / unreliable high revs (owner's symptom)
+Reported by the owner: **unreliable, high revs when the engine is cold**, which also makes the
+"wait until warm" test impractical. The app's **Cold start test** captures this directly. ◐ Typical
+causes on a common-rail TDI, roughly cheapest first:
+1. **Glow plugs** (one dead plug: that cylinder misfires cold, the ECU's idle controller hunts).
+   Check resistance (about ≤ 1 Ω is typical, open circuit = dead) or look for P0671–P0674 / P0670.
+2. **Coolant temperature sensor (G62)** reading too cold → ECU holds a high idle and over-fuels.
+   The app compares coolant vs intake air temperature after the car has sat (they should agree).
+3. **An injector sticking or dribbling when cold**: one cylinder's quantity deviation is far out
+   cold and (partly) recovers warm. Back-leak test cold and warm.
+4. **EGR valve sticking** open cold, or an **air leak** after the MAF (hoses, intercooler pipes).
+5. **Rail pressure slow to build / sagging** cold (high back-leak, weak pump): long cranking,
+   actual below specified.
+
+Note that idle corrections (quantity deviation) normally run larger when cold, so the cold test
+looks for the **cylinder that differs from the others**, not absolute values. It also compares with
+the latest hot test: bad cold but fine hot points at a glow plug / cold-sticking injector; bad in
+both points at the injector itself.
+
 ## Rail pressure: specified vs actual
 The ECU commands a rail pressure and the pressure-control valve/pump chase it. A leaking injector
 (or a weak high-pressure pump) shows as **actual sagging below specified**, especially under load or

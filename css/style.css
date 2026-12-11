@@ -17,6 +17,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--surface-0); color: var(--text-primary); }
 h1 { font-size: 18px; margin: 0; }
 h1 small { font-weight: 400; color: var(--text-secondary); margin-left: 6px; }
@@ -70,7 +71,7 @@ main { padding: 16px; }
 table.data { width: 100%; border-collapse: collapse; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; }
 table.data th, table.data td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 table.data th { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
-table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .byte-changed { color: var(--series-1); font-weight: 700; }
 
 .mf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
@@ -143,6 +144,50 @@ details.about:not([open]) summary { margin-bottom: 0; }
 .banner .dismiss { position: absolute; top: 6px; right: 6px; padding: 0 8px; border: 0; background: none; font-size: 18px; color: var(--text-secondary); }
 #compat { padding-right: 36px; }
 
+/* ---------- diagnose ---------- */
+.dx-steps { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
+.dx-steps li { display: grid; grid-template-columns: 24px minmax(160px, 260px) 1fr; gap: 8px; align-items: baseline; padding: 8px 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; }
+.dx-icon::before { content: "○"; color: var(--text-secondary); }
+.dx-steps li.running .dx-icon::before { content: "◔"; color: var(--series-1); }
+.dx-steps li.action { border-color: var(--warning); }
+.dx-steps li.action .dx-icon::before { content: "!"; color: var(--warning); font-weight: 700; }
+.dx-steps li.action .dx-detail { color: var(--text-primary); font-weight: 600; }
+.dx-steps li.done .dx-icon::before { content: "✓"; color: var(--good); }
+.dx-steps li.warn .dx-icon::before { content: "▲"; color: var(--warning); }
+.dx-steps li.skipped .dx-icon::before { content: "–"; }
+.dx-steps li.skipped { opacity: 0.7; }
+.dx-report { margin-bottom: 16px; }
+.dx-verdict { padding: 14px 16px; border-radius: 8px; border: 1px solid var(--border); border-left-width: 4px; background: var(--surface-1); }
+.dx-verdict.good { border-left-color: var(--good); }
+.dx-verdict.warning { border-left-color: var(--warning); }
+.dx-verdict.critical { border-left-color: var(--critical); }
+.dx-kicker { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+.dx-headline { font-size: 18px; font-weight: 700; margin: 2px 0 4px; }
+.dx-cyl tr.suspect td { color: var(--critical); }
+.dx-cyl tr.suspect td:first-child { font-weight: 700; }
+.dx-next li { margin-bottom: 6px; }
+.dx-actions { margin-top: 12px; }
+
+@media print {
+  body { background: #fff; color: #000; }
+  .topbar, .status, .tabs, .banner, #compat, .toolbar, .dx-steps, .dx-live, #tab-diagnose > h3, #tab-diagnose > table, .tab:not(#tab-diagnose) { display: none !important; }
+  .dx-report .chart { break-inside: avoid; border-color: #999; }
+  #tab-diagnose { display: block !important; }
+  .dx-report, .dx-report * { color: #000 !important; background: #fff !important; }
+  .dx-cyl tr.suspect td { font-weight: 700; }
+  table.data { border-color: #999; }
+  table.data th, table.data td { border-color: #ccc; }
+}
+
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; padding: 0; margin: 0; overflow: hidden; }
+.seg label { flex-direction: row; align-items: center; gap: 6px; padding: 6px 12px; font-size: 14px; color: var(--text-primary); cursor: pointer; }
+.seg label:has(input:checked) { background: var(--accent); color: #fff; }
+.seg input { margin: 0; }
+.dx-live { margin-bottom: 16px; }
+.dx-charts { margin: 12px 0; }
+td.dx-hot { color: var(--critical); font-weight: 700; }
+.dx-cyl tr.suspect td { color: var(--critical); }
+
 /* ---------- phones ---------- */
 @media (max-width: 700px) {
   :root { font-size: 15px; }
@@ -173,6 +218,10 @@ details.about:not([open]) summary { margin-bottom: 0; }
   .backleak .toolbar label { flex: 1 1 40%; }
   .backleak .toolbar input, .backleak .toolbar select { width: 100% !important; }
   .terminal { height: 300px; }
+  .dx-steps li { grid-template-columns: 20px 1fr; }
+  .seg { width: 100%; }
+  .seg label { flex: 1; justify-content: center; padding: 10px; }
+  .dx-steps li .dx-detail { grid-column: 2; }
   .banner { margin: 10px 12px; }
   .banner.info { margin: 0 0 10px; }
 }
