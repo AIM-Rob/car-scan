@@ -20,3 +20,9 @@ are much more reliable than v1.5 clones, especially for CAN monitoring and multi
 - Use **Chrome on Android or a laptop** (not iPhone: no Web Bluetooth in Safari).
 - The picker filters to OBD-looking devices (FFF0/FFE0/18F0 services or names like VEEPEAK/OBD/Vgate).
   "Show all devices" lists everything if it doesn't appear.
+
+## Talking to modules other than the engine
+For non-OBD modules (e.g. BCM 70E→778) the adapter must send ISO-TP flow control to the module's
+request ID: `ATFCSH70E`, `ATFCSD300000`, `ATFCSM1`, plus `ATCRA778` to filter replies. The ELM327's
+default flow-control rule only suits the 7E0/7E8 range. ? Confirm the Veepeak accepts ATFCSH; if it
+answers `?`, long replies (coding strings) from other modules may be cut off.

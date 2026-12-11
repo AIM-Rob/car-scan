@@ -15,6 +15,8 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   1.5 s after a clear). Open `/?sim=warm` for a warm, steady engine (skips the warm-up wait), or
   `/?sim=cold` for a cold engine that is OFF until the app polls RPM while asking you to start it,
   then hunts ±160 rpm below 40 °C (cyl 3 deviation 4.6 cold → 2.4 warm; coolant rises 0.5 °C/s).
+  It also fakes 7 modules (engine, gearbox, ABS, HVAC, BCM, instruments, gateway) keyed by ATSH header.
+- Owner's adapter: **Veepeak OBDCheck BLE+** (BLE, ELM327 v2.2-compatible, service FFF0). Use Chrome on Android/desktop.
 - Owner's symptom: **unreliable high revs when cold**, so tests must not depend on waiting for warm-up.
 - Browser E2E: Playwright is pre-installed in cloud sessions. Drive the simulator and check
   the status bar shows a VIN, `#live-rate` > 0, and `#dtc-body` contains P0303.
@@ -35,6 +37,13 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `js/diagnose-ui.js`: Diagnose tab (default tab). Cold start test + hot test, guided steps, reports
   (cross-referenced via localStorage `carscan.reports`, with `mode` 'cold'|'hot'), print CSS, history.
   Cold analysis lives in diagnose.js: `idleQuality`, `analyseColdStart` (bands <40/40–70/70+ °C), `diagnoseCold`.
+- `js/modules.js`: read-only module list + coding backup. Probes `MODULES` (MQB 11-bit request/response
+  pairs) with UDS 0x22 for `ID_DIDS` (F187/F189/F191/F1A3/F197/F18C + VW long coding 0600). Per module it
+  sets ATSH + ATCRA + ATFCSH/ATFCSD/ATFCSM1 (flow control must target the module or multi-frame replies
+  stall), and restores ATFCSM0/ATCRA/ATSH7DF afterwards. Marks the app busy while scanning.
+  `diffBackups`/`codingByteDiff` are pure and tested. Backups in localStorage `carscan.codingBackups`.
+  **Coding/adaptation writes are deliberately not implemented** (VW data unpublished, risk of bricking;
+  the owner uses OBDeleven/VCDS for coding).
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.
