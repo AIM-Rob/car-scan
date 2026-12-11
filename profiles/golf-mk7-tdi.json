@@ -1,0 +1,22 @@
+{
+  "name": "Golf Mk7 1.6 TDI – injector candidates",
+  "source": "OBDb (https://github.com/OBDb) signal sets for Volkswagen-Golf and sister MQB models (Audi A3, Seat Leon, VW Passat, Tiguan, CC, Seat Ateca). Licensed CC BY-SA 4.0. Adapted: selected engine-ECU signals, regrouped per cylinder.",
+  "license": "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)",
+  "notes": "Candidates, not confirmed on a 2014 1.6 TDI (EDC17C64). Entries that answer 'Request out of range' don't exist on your ECU; use the DID scanner for those. Units marked '?' are not documented by the source.",
+  "entries": [
+    { "did": "10FF", "name": "Injection qty deviation", "type": "s16", "factor": 0.01, "unit": "mg/str?", "cyl": 1, "group": "Injection quantity deviation", "limit": 1.5 },
+    { "did": "1105", "name": "Injection qty deviation", "type": "s16", "factor": 0.01, "unit": "mg/str?", "cyl": 2, "group": "Injection quantity deviation", "limit": 1.5 },
+    { "did": "1100", "name": "Injection qty deviation", "type": "s16", "factor": 0.01, "unit": "mg/str?", "cyl": 3, "group": "Injection quantity deviation", "limit": 1.5 },
+    { "did": "1104", "name": "Injection qty deviation", "type": "s16", "factor": 0.01, "unit": "mg/str?", "cyl": 4, "group": "Injection quantity deviation", "limit": 1.5 },
+    { "did": "2046", "name": "Injection deviation (alt.)", "type": "s16", "factor": 0.00036623, "unit": "?", "cyl": 1, "group": "Injection deviation, alternative DIDs (untested)" },
+    { "did": "2047", "name": "Injection deviation (alt.)", "type": "s16", "factor": 0.00036623, "unit": "?", "cyl": 2, "group": "Injection deviation, alternative DIDs (untested)" },
+    { "did": "2048", "name": "Injection deviation (alt.)", "type": "s16", "factor": 0.00036623, "unit": "?", "cyl": 3, "group": "Injection deviation, alternative DIDs (untested)" },
+    { "did": "2049", "name": "Injection deviation (alt.)", "type": "s16", "factor": 0.00036623, "unit": "?", "cyl": 4, "group": "Injection deviation, alternative DIDs (untested)" },
+    { "did": "1139", "name": "Mean injection quantity", "type": "s16", "factor": 0.01, "unit": "mg/str?" },
+    { "did": "121E", "name": "Rail pressure, specified (regulator valve)", "type": "s16", "factor": 100, "unit": "?" },
+    { "did": "121F", "name": "Rail pressure control deviation", "type": "s16", "factor": 100, "unit": "?" },
+    { "did": "F40C", "name": "Engine RPM (standard)", "type": "u16", "factor": 0.25, "unit": "rpm" },
+    { "did": "F405", "name": "Coolant temp (standard)", "type": "u8", "offset": -40, "unit": "°C" },
+    { "did": "F423", "name": "Fuel rail pressure (standard)", "type": "u16", "factor": 0.1, "unit": "bar" }
+  ]
+}

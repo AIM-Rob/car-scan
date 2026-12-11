@@ -1,9 +1,11 @@
 # Car Scan: project notes for Claude
 
 Browser app that talks to a car through an ELM327-compatible OBD-II adapter and logs
-live data, fault codes, per-cylinder misfire counters and raw CAN frames. Built to chase a
-suspected **injector fault on the owner's VW Golf Mk7** (engine variant not yet confirmed;
-see `research/golf-mk7-diagnostics.md`).
+live data, fault codes, per-cylinder measuring values (UDS) and raw CAN frames. Built to chase a
+suspected **injector fault on the owner's 2014 VW Golf Mk7 1.6 TDI BlueMotion** (diesel, EA288,
+likely Bosch EDC17C64). Start with `research/tdi-injector-diagnosis.md`.
+
+Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push to `main`).
 
 ## Run / test
 - `npm start` serves on http://localhost:8080 (Web Serial/Bluetooth need https or localhost).
@@ -18,16 +20,24 @@ see `research/golf-mk7-diagnostics.md`).
 - `js/obd.js`: **pure** parsing (ELM lines → ISO-TP → mode 01/03/06/09). Keep it DOM-free; unit-test here.
 - `js/elm327.js`: serialised command queue (waits for `>` prompt) + ATMA monitor mode.
 - `js/transport.js`: Web Serial and Web Bluetooth (BLE UART) transports.
-- `js/simulator.js`: fake adapter/ECU implementing the same transport interface.
+- `js/uds.js`: **pure** UDS 0x22 helpers (parse reply/NRC, decode s16/u16/arrays, outlier check).
+- `js/measuring.js`: Per-cylinder tab (profile, per-cylinder comparison, logging, DID scanner).
+- `profiles/*.json`: measuring-value profiles. `golf-mk7-tdi.json` is derived from OBDb (CC BY-SA 4.0). Keep attribution.
+- `js/simulator.js`: fake adapter/ECU implementing the same transport interface. Answers the
+  OBDb injection-deviation DIDs with cylinder 3 at +2.4.
 - `js/chart.js`: tiny canvas line chart with shared crosshair.
 - `js/app.js`: UI wiring and state.
 
 ## Conventions
 - No build step, no runtime dependencies (works offline in a garage). If adding a library,
   vendor it into `vendor/` rather than loading from a CDN.
+- Pass the CAN header to `elm.send(cmd, timeout, header)` ('7DF' for OBD-II, '7E0' for the
+  engine ECU). The switch happens inside one queue slot, so concurrent callers are safe.
 - The adapter is initialised with `ATE0 ATL0 ATS1 ATH1 ATSP6`. All parsing assumes **headers
   on, spaces on, 11-bit CAN** (`7E8 06 41 0C ...`). Changing that breaks `parseElmLines`.
 - Any feature that writes to the car (mode 04, UDS 0x2E/0x31, coding) needs an explicit
-  confirm dialog. Read-only by default.
+  confirm dialog. Read-only by default. The DID scanner only ever sends service 0x22.
+- Reference data: OBDb repos (github.com/OBDb/<Make-Model>) hold crowd-sourced UDS DIDs per model,
+  with real captures in `tests/test_cases/<year>/commands/`. Clone read-only to look things up.
 - Never present a guess about a VW-specific DID or measuring value as fact. Mark unverified
   ones in `research/` and verify against a real ECU via the Terminal tab.

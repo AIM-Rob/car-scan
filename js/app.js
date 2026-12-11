@@ -2,23 +2,27 @@ import { SerialTransport, BleTransport } from './transport.js';
 import { SimulatorTransport } from './simulator.js';
 import { Elm327 } from './elm327.js';
 import {
-  PIDS, INJECTOR_PRESET, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
+  PIDS, INJECTOR_PRESET, DIESEL_PRESET, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
   parseDtcs, describeDtc, parseMode06, misfireCounts, MISFIRE_MIDS, assessInjector,
 } from './obd.js';
 import { LineChart } from './chart.js';
+import { initMeasuring } from './measuring.js';
 
 const $ = (id) => document.getElementById(id);
 const ECU_NAMES = { '7E8': 'Engine', '7E9': 'Gearbox', '7EA': 'ECU 7EA', '7EB': 'ECU 7EB' };
 const ecuName = (id) => ECU_NAMES[id] ? `${ECU_NAMES[id]} (${id})` : id;
 
+const savedEngine = localStorage.getItem('carscan.engine') || 'tdi';
+const presetFor = (engine) => (engine === 'tdi' ? DIESEL_PRESET : INJECTOR_PRESET);
+
 const state = {
+  engine: savedEngine,
   elm: null,
   transport: null,
   connected: false,
   busy: false, // a monitor session owns the adapter
-  headerChanged: false,
   supported: null, // Set of supported mode 01 PIDs
-  selected: new Set(INJECTOR_PRESET),
+  selected: new Set(presetFor(savedEngine)),
   charts: new Map(),
   polling: false,
   rows: [], // live data rows {t, iso, [pid]: value}
@@ -87,15 +91,12 @@ function setEnabled() {
   $('connect-btn').textContent = c ? 'Disconnect' : 'Connect';
   $('connect-btn').classList.toggle('primary', !c);
   $('transport').disabled = c;
+  measuring?.setEnabled(idle);
   $('baud').disabled = c;
 }
 
-/** Restore functional addressing if the terminal changed the CAN header. */
-async function ensureFunctional() {
-  if (!state.headerChanged) return;
-  await state.elm.send('ATSH7DF');
-  state.headerChanged = false;
-}
+/** OBD-II request on the functional (broadcast) address. */
+const obd = (cmd, timeout) => state.elm.send(cmd, timeout, '7DF');
 
 // ---------- compatibility ----------
 
@@ -146,6 +147,7 @@ async function disconnect(msg = 'Disconnected.') {
   state.busy = false;
   try { await state.transport?.disconnect(); } catch {}
   state.elm = null;
+  measuring?.onDisconnect();
   setStatus(msg);
   $('live-start').textContent = 'Start logging';
   $('can-start').textContent = 'Start monitor';
@@ -156,7 +158,7 @@ async function probeSupported() {
   const sup = new Set();
   for (const base of [0x00, 0x20, 0x40, 0x60]) {
     try {
-      const { messages } = parseResponse(await state.elm.send(`01${hex(base)}`, 6000));
+      const { messages } = parseResponse(await obd(`01${hex(base)}`, 6000));
       const m = messages.find((x) => x.data[0] === 0x41 && x.data[1] === base);
       if (!m) break;
       decodeSupported(base, m.data.slice(2)).forEach((p) => sup.add(p));
@@ -169,7 +171,7 @@ async function probeSupported() {
 
 async function readVin() {
   try {
-    const { messages } = parseResponse(await state.elm.send('0902', 6000));
+    const { messages } = parseResponse(await obd('0902', 6000));
     const m = messages.find((x) => x.data[0] === 0x49 && x.data[1] === 0x02);
     if (!m) return '';
     return String.fromCharCode(...m.data.slice(3).filter((b) => b >= 0x20 && b < 0x7f)).trim();
@@ -238,14 +240,14 @@ async function pollOnce(t0, batch) {
   if (batch) {
     for (let i = 0; i < pids.length; i += 6) {
       const group = pids.slice(i, i + 6);
-      const r = parseResponse(await state.elm.send(`01${group.map((p) => hex(p)).join('')}`));
+      const r = parseResponse(await obd(`01${group.map((p) => hex(p)).join('')}`));
       const vals = decodeMultiPid(r.messages);
       if (!vals) throw Object.assign(new Error('batch failed'), { batchFailed: true });
       vals.forEach((v, k) => got.set(k, v));
     }
   } else {
     for (const pid of pids) {
-      const r = parseResponse(await state.elm.send(`01${hex(pid)}`));
+      const r = parseResponse(await obd(`01${hex(pid)}`));
       const d = decodePid(pid, r.messages);
       if (d) got.set(pid, d.value);
     }
@@ -261,7 +263,6 @@ async function pollOnce(t0, batch) {
 
 async function startPolling() {
   if (state.polling) { state.polling = false; return; }
-  await ensureFunctional();
   if (!activePids().length) { setStatus('Select at least one supported PID.', 'err'); return; }
   state.polling = true;
   state.rows = [];
@@ -310,14 +311,13 @@ function exportLive() {
 // ---------- DTCs ----------
 
 async function readDtcs() {
-  await ensureFunctional();
   const body = $('dtc-body');
   body.innerHTML = '<tr><td colspan="4" class="muted">Reading…</td></tr>';
   const rows = [];
   state.dtcCodes = [];
   for (const [mode, sid, type] of [['03', 0x43, 'Stored'], ['07', 0x47, 'Pending'], ['0A', 0x4a, 'Permanent']]) {
     try {
-      const r = parseResponse(await state.elm.send(mode, 8000));
+      const r = parseResponse(await obd(mode, 8000));
       for (const { ecu, codes } of parseDtcs(r.messages, sid)) {
         for (const code of codes) { rows.push([ecuName(ecu), type, code, describeDtc(code)]); state.dtcCodes.push(code); }
       }
@@ -335,8 +335,7 @@ async function readDtcs() {
 
 async function clearDtcs() {
   if (!confirm('Clear all fault codes and readiness monitors?\n\nThis also erases freeze-frame data and the misfire counters. Note the codes first. The engine must be OFF with ignition ON.')) return;
-  await ensureFunctional();
-  const r = await state.elm.send('04', 8000);
+  const r = await obd('04', 8000);
   setStatus(/44/.test(r) ? 'Fault codes cleared.' : `Clear request answered: ${r.trim()}`, /44/.test(r) ? 'ok' : 'err');
   await readDtcs();
 }
@@ -364,11 +363,10 @@ function renderBars(el, key) {
 }
 
 async function readMisfires() {
-  await ensureFunctional();
   const records = [];
   for (const mid of Object.keys(MISFIRE_MIDS).map(Number)) {
     try {
-      const r = parseResponse(await state.elm.send(`06${hex(mid)}`, 6000));
+      const r = parseResponse(await obd(`06${hex(mid)}`, 6000));
       records.push(...parseMode06(r.messages));
     } catch (e) { console.warn(e); }
   }
@@ -435,7 +433,6 @@ async function toggleCan() {
     await elm.stopMonitor();
     return;
   }
-  await ensureFunctional();
   const filter = $('can-filter').value.trim().toUpperCase();
   if (filter && !/^[0-9A-F]{3}$/.test(filter)) { setStatus('Filter must be a 3-digit hex CAN ID, e.g. 7E8.', 'err'); return; }
   await elm.send('ATCAF0'); // show raw 8 data bytes
@@ -492,7 +489,6 @@ async function termSend(e) {
   if (!cmd || !state.elm) return;
   $('term-in').value = '';
   termPrint(`> ${cmd}`, 'tx');
-  if (/^ATSH/i.test(cmd.replace(/\s/g, ''))) state.headerChanged = true;
   if (/^ATZ|^ATD$/i.test(cmd.replace(/\s/g, ''))) termPrint('Note: reset changes the app\'s adapter settings. Reconnect afterwards.', 'err');
   try {
     termPrint((await state.elm.send(cmd, 8000)).replace(/\r\n?/g, '\n').trim() || '(no reply)');
@@ -515,7 +511,16 @@ function wire() {
   $('transport').addEventListener('change', () => { $('baud-wrap').hidden = $('transport').value !== 'serial'; });
   $('connect-btn').addEventListener('click', () => (state.connected ? disconnect() : connect()));
   $('live-start').addEventListener('click', startPolling);
-  $('preset-injector').addEventListener('click', () => { state.selected = new Set(INJECTOR_PRESET); renderPidList(); buildCharts(); });
+  $('preset-injector').addEventListener('click', () => { state.selected = new Set(presetFor(state.engine)); renderPidList(); buildCharts(); });
+  $('engine').value = state.engine;
+  $('engine').addEventListener('change', () => {
+    state.engine = $('engine').value;
+    localStorage.setItem('carscan.engine', state.engine);
+    state.selected = new Set(presetFor(state.engine));
+    renderPidList();
+    buildCharts();
+    applyEngine();
+  });
   $('preset-none').addEventListener('click', () => { state.selected.clear(); renderPidList(); buildCharts(); });
   $('live-window').addEventListener('change', () => {
     for (const c of state.charts.values()) c.destroy();
@@ -535,8 +540,22 @@ function wire() {
   $('log-clear').addEventListener('click', () => { state.traffic = []; logDirty = true; renderLog(); $('log-out').textContent = ''; });
 }
 
+function applyEngine() {
+  $('mf-diesel').hidden = state.engine !== 'tdi';
+  $('preset-injector').textContent = state.engine === 'tdi' ? 'Diesel injector preset' : 'Petrol injector preset';
+}
+
+let measuring = null;
 checkCompat();
 wire();
+applyEngine();
+measuring = initMeasuring({
+  elm: () => state.elm,
+  connected: () => state.connected,
+  setStatus,
+  downloadCsv,
+  refresh: () => setEnabled(),
+});
 renderPidList();
 buildCharts();
 renderBars($('mf-current'), 'current');
