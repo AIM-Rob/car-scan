@@ -10,3 +10,13 @@
 
 Recommendation for this job: an **OBDLink SX (USB)** or **OBDLink CX (BLE)**. Genuine STN chips
 are much more reliable than v1.5 clones, especially for CAN monitoring and multi-frame replies.
+
+## The owner's adapter: Veepeak OBDCheck BLE+
+- Bluetooth LE (5.0), ELM327 v2.2-compatible ([Veepeak product page](https://veepeak.com/products/obdcheck-ble-plus)).
+- GATT layout reported by community projects: service `FFF0`, notify `FFF1`, write `FFF2`
+  ([ha-obd-ble](https://github.com/Jmann235/ha-obd-ble), [ha-elm327-ble](https://github.com/andrewgould/ha-elm327-ble)).
+  `BleTransport` already includes `FFF0` and picks the notify + write pair. ? Confirm on first connect
+  (Traffic log shows the init exchange).
+- Use **Chrome on Android or a laptop** (not iPhone: no Web Bluetooth in Safari).
+- The picker filters to OBD-looking devices (FFF0/FFE0/18F0 services or names like VEEPEAK/OBD/Vgate).
+  "Show all devices" lists everything if it doesn't appear.

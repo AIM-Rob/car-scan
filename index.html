@@ -23,10 +23,11 @@
       <label>Adapter
         <select id="transport">
           <option value="serial">USB (ELM327 / OBDLink)</option>
-          <option value="ble">Bluetooth LE (ELM327)</option>
+          <option value="ble">Bluetooth LE (Veepeak BLE+, ELM327 BLE)</option>
           <option value="sim">Simulator (no car)</option>
         </select>
       </label>
+      <label id="ble-all-wrap" class="check" hidden title="List every nearby Bluetooth device, not just ones that look like OBD adapters"><input type="checkbox" id="ble-all"> Show all devices</label>
       <label id="baud-wrap">Baud
         <select id="baud">
           <option>38400</option>

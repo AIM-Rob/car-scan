@@ -79,3 +79,12 @@ test('freeze frame decode', async () => {
   assert.equal(decodeFreezeFrame(0x0c, messages).value, 780);
   assert.equal(decodeFreezeFrame(0x05, messages), null);
 });
+
+test('BLE picker options include the Veepeak FFF0 service and name filters', async () => {
+  const { bleRequestOptions } = await import('../js/transport.js');
+  const o = bleRequestOptions();
+  assert.ok(o.filters.some((f) => f.services?.includes(0xfff0)));
+  assert.ok(o.filters.some((f) => f.namePrefix === 'VEEPEAK'));
+  assert.ok(o.optionalServices.includes(0xfff0));
+  assert.equal(bleRequestOptions(true).acceptAllDevices, true);
+});
