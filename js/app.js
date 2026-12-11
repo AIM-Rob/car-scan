@@ -12,6 +12,7 @@ import { initBackLeak } from './backleak.js';
 import { parseCsv, csvToSeries } from './csvview.js';
 import { compareAfterClear } from './diagnose.js';
 import { initDiagnose } from './diagnose-ui.js';
+import { initModules } from './modules.js';
 
 const $ = (id) => document.getElementById(id);
 const ECU_NAMES = { '7E8': 'Engine', '7E9': 'Gearbox', '7EA': 'ECU 7EA', '7EB': 'ECU 7EB' };
@@ -100,6 +101,7 @@ function setEnabled() {
   document.body.classList.toggle('connected', c);
   measuring?.setEnabled(idle);
   diagnoseUi?.setEnabled(idle);
+  modulesUi?.setEnabled(idle && !state.polling);
   $('baud').disabled = c;
   $('ble-all').disabled = c;
 }
@@ -146,6 +148,7 @@ async function connect() {
     setStatus(`${info.version} · ${t.label} · battery ${info.voltage || '?'} · probing ECU…`, 'ok');
     await probeSupported();
     const vin = await readVin();
+    state.vin = vin;
     setStatus(`${info.version} · ${t.label} · battery ${info.voltage || '?'}${vin ? ` · VIN ${vin}` : ''}`, 'ok');
   } catch (e) {
     console.error(e);
@@ -784,10 +787,18 @@ function applyEngine() {
 
 let measuring = null;
 let diagnoseUi = null;
+let modulesUi = null;
 checkCompat();
 wire();
 applyEngine();
 initBackLeak($('backleak'));
+modulesUi = initModules({
+  elm: () => state.elm,
+  connected: () => state.connected,
+  vin: () => state.vin ?? '',
+  setBusy: (b) => { state.busy = b; setEnabled(); },
+  setStatus,
+});
 diagnoseUi = initDiagnose({
   obd: (cmd, t) => obd(cmd, t),
   elm: () => state.elm,

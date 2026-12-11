@@ -26,6 +26,10 @@ OBD port, open the page in Chrome or Edge, and you get:
   Also a **back-leak test helper**: type in each injector's return volume and it flags the odd one out.
 - **Misfires (petrol)**: per-cylinder misfire counters from the ECU's own monitor (mode 06),
   a plain-language assessment, and a guided coil-swap test procedure.
+- **Modules & coding backup** (read-only): lists the control modules that answer (name, part number,
+  software/hardware versions, serial) with their long coding. Save a dated backup before coding with
+  OBDeleven/VCDS/Carista, then scan again and **Compare** to see exactly which coding bytes changed.
+  Car Scan itself never writes coding or adaptations.
 - **CAN monitor**: raw frame capture (`ATMA`) with per-ID rates, changed-byte highlighting and CSV export.
 - **Terminal** for raw AT / OBD / UDS commands, and a **traffic log** of every frame sent/received.
 - **Simulator**: try everything without a car.

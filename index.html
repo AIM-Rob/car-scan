@@ -50,6 +50,7 @@
     <button role="tab" data-tab="dtc">Fault codes</button>
     <button role="tab" data-tab="uds">Per-cylinder (measuring values)</button>
     <button role="tab" data-tab="misfire">Misfires (petrol)</button>
+    <button role="tab" data-tab="modules">Modules &amp; coding backup</button>
     <button role="tab" data-tab="can">CAN monitor</button>
     <button role="tab" data-tab="term">Terminal</button>
     <button role="tab" data-tab="log">Traffic log</button>
@@ -293,6 +294,36 @@
         </ol>
         <p class="muted">Never watch the screen while driving. Have a passenger run the app, or log while stationary.</p>
       </details>
+    </section>
+
+    <!-- MODULES & CODING BACKUP -->
+    <section id="tab-modules" class="tab" role="tabpanel" hidden>
+      <details class="banner info about" open>
+        <summary>About this tab (read-only)</summary>
+        Asks each control module that answers to identify itself (name, part number, software and hardware versions, serial
+        number) and reads its <em>long coding</em>. <strong>Save backup</strong> before changing anything with OBDeleven, VCDS or
+        Carista. Afterwards, scan again and use <em>Compare</em> to see exactly which coding bytes changed, and the original
+        values to put back if needed.
+        <br>Car Scan never writes coding or adaptations: VW doesn't publish the data needed to do that safely. Adaptation channels
+        (like comfort windows) aren't included in the backup, so note those in your coding tool before changing them.
+        Ignition on; engine can be off. Takes about 30–60 s.
+      </details>
+      <div class="toolbar">
+        <button id="mod-scan" class="primary" disabled>Scan modules</button>
+        <button id="mod-save" disabled>Save backup</button>
+        <label class="file-btn">Import backup… <input type="file" id="mod-import" accept="application/json,.json"></label>
+        <span id="mod-progress" class="muted"></span>
+      </div>
+      <table class="data">
+        <thead><tr><th>Addr</th><th>Module</th><th>Part number</th><th>Software</th><th>Hardware</th><th>Long coding</th></tr></thead>
+        <tbody id="mod-body"></tbody>
+      </table>
+      <div id="mod-diff" hidden></div>
+      <h3>Saved backups</h3>
+      <table class="data">
+        <thead><tr><th>When</th><th>Contents</th><th></th></tr></thead>
+        <tbody id="mod-backups"></tbody>
+      </table>
     </section>
 
     <!-- CAN MONITOR -->

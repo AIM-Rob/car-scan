@@ -5,6 +5,17 @@ import { PIDS, toIsoTpFrames, hex } from './obd.js';
 
 const VIN = 'SIMULATED0VW12345';
 
+// Fake modules for the module list / coding backup (identities are made up for the demo).
+const SIM_MODULES = {
+  '7E0': { res: '7E8', F187: '04L906026SIM', F189: '9971', F191: '04L907309SIM', F1A3: 'H13', F197: 'R4 1.6L EDC', F18C: 'SIMENG000001', '0600': '01 1A 00 20 01 00 0C 60 00 00 00 00' },
+  '7E1': { res: '7E9', F187: '0AM300059SIM', F189: '3305', F191: '0AM927769SIM', F1A3: 'H06', F197: 'DQ200-MQB', F18C: 'SIMGBX000001', '0600': '00 00 08 01' },
+  '713': { res: '77D', F187: '5Q0907379SIM', F189: '0480', F191: '5Q0614517SIM', F1A3: 'H31', F197: 'ESC', F18C: 'SIMABS000001', '0600': '00 2E 04 C9 B1 26 FA 00 02 F0 08 08 C0 00' },
+  '70E': { res: '778', F187: '5Q0937084SIM', F189: '0249', F191: '5Q0937084SIM', F1A3: 'H36', F197: 'BCM MQB', F18C: 'SIMBCM000001', '0600': '3F 3A 1A 7F 8A 08 82 54 0C 0F 08 47 7F 4F 06 00 80 00 00 04 42 06 88 42 04 0C 00 00 00 00' },
+  '714': { res: '77E', F187: '5G1920740SIM', F189: '0404', F191: '5G1920740SIM', F1A3: 'H04', F197: 'KOMBI', F18C: 'SIMKOM000001', '0600': '23 0B 00 00 02 21 00 00 40 00 00 01' },
+  '710': { res: '77A', F187: '5Q0907530SIM', F189: '1360', F191: '5Q0907530SIM', F1A3: 'H07', F197: 'GW MQB High', F18C: 'SIMGWY000001', '0600': '03 01 07 00 34 08 00 01 02 00 00 00 00 00 00 00 00 00 00 00' },
+  '746': { res: '7B0', F187: '5G0907044SIM', F189: '1001', F191: '5G0907044SIM', F1A3: 'H03', F197: 'Climatic', F18C: 'SIMHVC000001', '0600': '00 00 02 1C 00' },
+};
+
 export class SimulatorTransport {
   constructor() {
     this.label = 'Simulator (no car)';
@@ -131,7 +142,8 @@ export class SimulatorTransport {
 
   _handle(cmd) {
     if (cmd.startsWith('AT')) {
-      if (cmd === 'ATZ') return this._reply('\r\rELM327 v1.5 (simulator)\r\r>');
+      if (cmd.startsWith('ATSH')) this.hdr = cmd.slice(4);
+      if (cmd === 'ATZ') { this.hdr = '7DF'; return this._reply('\r\rELM327 v1.5 (simulator)\r\r>'); }
       if (cmd === 'ATRV') return this._reply(`${this._state().volts.toFixed(1)}V\r\r>`);
       if (cmd === 'ATDP') return this._reply('ISO 15765-4 (CAN 11/500)\r\r>');
       if (cmd === 'ATI') return this._reply('ELM327 v1.5 (simulator)\r\r>');
@@ -180,7 +192,13 @@ export class SimulatorTransport {
       const data = this.codes.length ? this._encodePid(b[1], this.frozen) : null;
       return data ? this._send('7E8', [0x42, b[1], 0x00, ...data]) : this._reply('NO DATA\r\r>');
     }
-    if (sid === 0x22 && b.length === 3) return this._readDid((b[1] << 8) | b[2]);
+    if (sid === 0x22 && b.length === 3) {
+      const hdr = this.hdr ?? '7DF';
+      if (hdr !== '7DF' && hdr !== '7E0') return this._moduleReadDid(hdr, cmd.slice(2));
+      const id = SIM_MODULES['7E0'][cmd.slice(2)];
+      if (id && !/^F4|^F190/.test(cmd.slice(2)) && !['F187', 'F189'].includes(cmd.slice(2))) return this._moduleReadDid('7E0', cmd.slice(2));
+      return this._readDid((b[1] << 8) | b[2]);
+    }
     if (sid === 0x10) return this._send('7E8', [0x50, pid, 0x00, 0x32, 0x01, 0xf4]);
     if (sid === 0x3e) return this._send('7E8', [0x7e, pid & 0x7f]);
     if (sid === 0x09 && pid === 0x02) return this._send('7E8', [0x49, 0x02, 0x01, ...[...VIN].map((c) => c.charCodeAt(0))]);
@@ -214,6 +232,16 @@ export class SimulatorTransport {
     else if (did === 0xfd31) data = [Math.round(t) & 0xff]; // a counter that changes
     if (data) return this._send('7E8', [0x62, did >> 8, did & 0xff, ...data]);
     return this._send('7E8', [0x7f, 0x22, 0x31]);
+  }
+
+  _moduleReadDid(hdr, did) {
+    const m = SIM_MODULES[hdr];
+    if (!m) return this._reply('NO DATA\r\r>');
+    const v = m[did];
+    const head = [0x62, parseInt(did.slice(0, 2), 16), parseInt(did.slice(2), 16)];
+    if (v == null) return this._send(m.res, [0x7f, 0x22, 0x31]);
+    const data = did === '0600' ? v.split(' ').map((h) => parseInt(h, 16)) : [...v].map((c) => c.charCodeAt(0));
+    return this._send(m.res, [...head, ...data]);
   }
 
   _startMonitor() {
