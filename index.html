@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Car Scan – Golf Mk7 OBD &amp; CAN logger</title>
+  <meta name="theme-color" content="#191919">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23338ced'/></svg>">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +36,7 @@
         </select>
       </label>
       <button id="connect-btn" class="primary">Connect</button>
+      <button id="install-btn" hidden title="Install as an app (works offline)">Install app</button>
     </div>
   </header>
 
@@ -60,13 +64,24 @@
           <select id="live-window"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="300">5 min</option></select>
         </label>
         <label class="check"><input type="checkbox" id="live-batch" checked> Batch PIDs (faster)</label>
+        <label class="check"><input type="checkbox" id="live-rail"> Rail pressure: specified vs actual</label>
         <button id="live-export" disabled>Export CSV</button>
+        <label class="file-btn">Open CSV… <input type="file" id="live-open" accept=".csv,text/csv"></label>
         <span id="live-rate" class="muted"></span>
       </div>
       <details class="pid-picker" open>
         <summary>PIDs to log <span id="pid-count" class="muted"></span></summary>
         <div id="pid-list" class="pid-list"></div>
       </details>
+      <div id="review" hidden>
+        <div class="banner info review-bar"><span>Reviewing <strong id="review-title"></strong></span> <button id="review-close">Close file</button></div>
+        <div id="review-charts" class="charts"></div>
+      </div>
+      <div id="rail-wrap" class="rail-wrap" hidden>
+        <div id="rail-chart"></div>
+        <p id="rail-note" class="rail-note muted">Start logging to compare what the ECU asks for with what the rail actually holds.
+          A leaking injector often shows as actual sagging below specified, or the gap widening under load.</p>
+      </div>
       <div id="charts" class="charts"></div>
     </section>
 
@@ -82,18 +97,24 @@
         <thead><tr><th>ECU</th><th>Type</th><th>Code</th><th>Meaning</th></tr></thead>
         <tbody id="dtc-body"><tr><td colspan="4" class="muted">Not read yet.</td></tr></tbody>
       </table>
+      <h3>Freeze frame</h3>
+      <p id="ff-title" class="muted">Read codes to see the engine conditions saved when the first stored fault set.</p>
+      <table class="data ff">
+        <tbody id="ff-body"></tbody>
+      </table>
     </section>
 
     <!-- MEASURING VALUES (UDS) -->
     <section id="tab-uds" class="tab" role="tabpanel" hidden>
-      <div class="banner info">
+      <details class="banner info about" open>
+        <summary>About this tab</summary>
         Per-cylinder injector data isn't in generic OBD-II. VW keeps it in the engine ECU's <em>measuring values</em>, read with
         UDS service <code>22</code> + a 2-byte data identifier (DID) on request ID <code>7E0</code>. The DIDs vary by ECU and software,
         so this tab lets you <strong>find them</strong> (scanner + change finder below) and then log them. Everything here is read-only.
         <br>On a <strong>TDI</strong>, the value to look for is the <em>injector quantity deviation</em> (idle smoothness correction) per cylinder.
         A cylinder that is clearly off from the others at warm idle points to that injector.
         Start with <strong>Load Golf Mk7 TDI profile</strong>: candidate DIDs from the open <a href="https://github.com/OBDb" target="_blank" rel="noopener">OBDb</a> database (CC BY-SA 4.0).
-      </div>
+      </details>
       <div class="toolbar">
         <button id="uds-read" class="primary" disabled>Read once</button>
         <button id="uds-log" disabled>Start logging</button>
@@ -134,6 +155,31 @@
         <button id="uds-load-sim">Load simulator demo</button>
         <button id="uds-export-profile">Export profile</button>
         <label class="file-btn">Import profile <input type="file" id="uds-import-profile" accept="application/json,.json"></label>
+      </div>
+
+      <h3>Back-leak (return flow) test</h3>
+      <div id="backleak" class="cyl-card backleak">
+        <p class="muted">A physical test, no adapter needed. With the engine off, disconnect the injector return (leak-off) lines and fit
+          a small graduated bottle or syringe to each injector. Run the engine for the same time on all four, then read the volumes.
+          Every common-rail injector returns some fuel, so what matters is whether <strong>one returns much more than the others</strong>.
+          Wear eye protection and keep clear of the high-pressure lines. Never loosen those with the engine running.</p>
+        <div class="toolbar">
+          <label>Condition
+            <select class="bl-condition"><option>Warm idle</option><option>Cold idle</option><option>Cranking (no start)</option><option>2000 rpm</option></select>
+          </label>
+          <label>Minutes <input class="bl-minutes" type="number" min="0" step="0.5" value="2" style="width:5em"></label>
+          <label>Inj 1 (ml) <input data-cyl="1" type="number" min="0" step="0.1" style="width:6em"></label>
+          <label>Inj 2 (ml) <input data-cyl="2" type="number" min="0" step="0.1" style="width:6em"></label>
+          <label>Inj 3 (ml) <input data-cyl="3" type="number" min="0" step="0.1" style="width:6em"></label>
+          <label>Inj 4 (ml) <input data-cyl="4" type="number" min="0" step="0.1" style="width:6em"></label>
+          <button class="bl-save primary">Save result</button>
+        </div>
+        <div class="bl-bars cyl-row"></div>
+        <p class="bl-verdict cyl-note muted"></p>
+        <table class="data">
+          <thead><tr><th>When</th><th>Test</th><th>Returns</th><th>Verdict</th><th></th></tr></thead>
+          <tbody class="bl-history"></tbody>
+        </table>
       </div>
 
       <h3>DID scanner &amp; change finder</h3>
@@ -197,11 +243,12 @@
 
     <!-- CAN MONITOR -->
     <section id="tab-can" class="tab" role="tabpanel" hidden>
-      <div class="banner info">
+      <details class="banner info about" open>
+        <summary>About the CAN monitor</summary>
         On a Golf Mk7 the OBD socket is behind the <strong>gateway (J533)</strong>. You'll normally only see diagnostic traffic here, not the
         engine's internal broadcast frames. Use the <em>Traffic log</em> to capture every request/response frame while logging live data.
         Cheap ELM327 clones may stop with <code>BUFFER FULL</code> on busy buses. An OBDLink or genuine STN-based adapter copes better.
-      </div>
+      </details>
       <div class="toolbar">
         <label>Receive filter ID <input id="can-filter" placeholder="e.g. 7E8 (blank = all)" size="14" maxlength="3"></label>
         <button id="can-start" class="primary" disabled>Start monitor</button>

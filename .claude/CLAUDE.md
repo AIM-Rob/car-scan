@@ -23,6 +23,12 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `js/uds.js`: **pure** UDS 0x22 helpers (parse reply/NRC, decode s16/u16/arrays, outlier check).
 - `js/measuring.js`: Per-cylinder tab (profile, per-cylinder comparison, logging, DID scanner).
 - `profiles/*.json`: measuring-value profiles. `golf-mk7-tdi.json` is derived from OBDb (CC BY-SA 4.0). Keep attribution.
+- `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
+- `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
+- `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.
+- `sw.js` + `manifest.webmanifest` + `icons/`: installable PWA, network-first offline cache.
+  **When adding a file the page loads, add it to `SHELL` in sw.js and to the `cp` line in
+  .github/workflows/pages.yml.** `tests/sw.test.mjs` fails if you forget. Bump `CACHE` when changing caching.
 - `js/simulator.js`: fake adapter/ECU implementing the same transport interface. Answers the
   OBDb injection-deviation DIDs with cylinder 3 at +2.4.
 - `js/chart.js`: tiny canvas line chart with shared crosshair.

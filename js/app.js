@@ -2,11 +2,14 @@ import { SerialTransport, BleTransport } from './transport.js';
 import { SimulatorTransport } from './simulator.js';
 import { Elm327 } from './elm327.js';
 import {
-  PIDS, INJECTOR_PRESET, DIESEL_PRESET, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
+  PIDS, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
   parseDtcs, describeDtc, parseMode06, misfireCounts, MISFIRE_MIDS, assessInjector,
 } from './obd.js';
 import { LineChart } from './chart.js';
 import { initMeasuring } from './measuring.js';
+import { RailReader } from './rail.js';
+import { initBackLeak } from './backleak.js';
+import { parseCsv, csvToSeries } from './csvview.js';
 
 const $ = (id) => document.getElementById(id);
 const ECU_NAMES = { '7E8': 'Engine', '7E9': 'Gearbox', '7EA': 'ECU 7EA', '7EB': 'ECU 7EB' };
@@ -27,6 +30,7 @@ const state = {
   polling: false,
   rows: [], // live data rows {t, iso, [pid]: value}
   latest: {}, // latest value per pid
+  rail: { enabled: savedEngine === 'tdi', reader: new RailReader(), chart: null },
   dtcCodes: [],
   misfires: {},
   traffic: [], // [ms since epoch, dir, text]
@@ -91,6 +95,7 @@ function setEnabled() {
   $('connect-btn').textContent = c ? 'Disconnect' : 'Connect';
   $('connect-btn').classList.toggle('primary', !c);
   $('transport').disabled = c;
+  document.body.classList.toggle('connected', c);
   measuring?.setEnabled(idle);
   $('baud').disabled = c;
 }
@@ -105,10 +110,16 @@ function checkCompat() {
   if (!window.isSecureContext) msgs.push('This page must be served over https:// or http://localhost for USB/Bluetooth access.');
   if (!SerialTransport.supported()) msgs.push('Web Serial (USB) is not available in this browser. Use desktop Chrome or Edge.');
   if (!BleTransport.supported()) msgs.push('Web Bluetooth is not available in this browser. Use Chrome or Edge (desktop or Android). Classic-Bluetooth (non-BLE) ELM327 adapters cannot be reached from a browser.');
-  if (msgs.length) {
+  if (msgs.length && !sessionStorage.getItem('carscan.compatDismissed')) {
     $('compat').hidden = false;
-    $('compat').innerHTML = `${msgs.map((m) => `<div>${m}</div>`).join('')}<div class="muted">The Simulator works everywhere.</div>`;
+    $('compat').innerHTML = `<button class="dismiss" aria-label="Dismiss">×</button>${msgs.map((m) => `<div>${m}</div>`).join('')}<div class="muted">The Simulator works everywhere.</div>`;
+    $('compat').querySelector('.dismiss').addEventListener('click', () => {
+      $('compat').hidden = true;
+      sessionStorage.setItem('carscan.compatDismissed', '1');
+    });
   }
+  // On phones, start the long explanations collapsed.
+  if (window.matchMedia('(max-width: 700px)').matches) document.querySelectorAll('details.about, details.pid-picker').forEach((d) => { d.open = false; });
 }
 
 // ---------- connection ----------
@@ -126,6 +137,7 @@ async function connect() {
     t.onClose(() => { if (state.connected) disconnect('Adapter disconnected.'); });
     const info = await state.elm.init((m) => setStatus(m));
     state.connected = true;
+    state.rail.reader.reset();
     setEnabled();
     setStatus(`${info.version} · ${t.label} · battery ${info.voltage || '?'} · probing ECU…`, 'ok');
     await probeSupported();
@@ -232,6 +244,30 @@ function buildCharts() {
   }
 }
 
+function buildRailChart() {
+  const wrap = $('rail-wrap');
+  wrap.hidden = !state.rail.enabled;
+  if (state.rail.chart && (!state.rail.enabled || state.rail.chart.windowSec !== Number($('live-window').value))) {
+    state.rail.chart.destroy();
+    state.rail.chart = null;
+  }
+  if (state.rail.enabled && !state.rail.chart) {
+    state.rail.chart = new LineChart($('rail-chart'), {
+      title: 'Rail pressure: specified vs actual', unit: 'bar', min: 0, windowSec: Number($('live-window').value),
+      series: ['Specified', 'Actual'], format: (v) => v.toFixed(0),
+    });
+  }
+}
+
+async function pollRail(t, row) {
+  const r = await state.rail.reader.read(state.elm, state.supported);
+  if (r.commanded != null) { state.rail.chart?.push(t, r.commanded, 0); row.railSpec = r.commanded; }
+  if (r.actual != null) { state.rail.chart?.push(t, r.actual, 1); row.railAct = r.actual; }
+  const note = $('rail-note');
+  note.textContent = r.warning ?? `${r.source}${r.commanded != null && r.actual != null ? ` · gap ${(r.actual - r.commanded).toFixed(0)} bar` : ''}`;
+  note.className = r.warning ? 'rail-note warn-text' : 'rail-note muted';
+}
+
 async function pollOnce(t0, batch) {
   const pids = activePids();
   const t = (performance.now() - t0) / 1000;
@@ -257,16 +293,70 @@ async function pollOnce(t0, batch) {
     state.latest[pid] = v;
     state.charts.get(pid)?.push(t, v);
   }
+  if (state.rail.enabled) await pollRail(t, row);
   state.rows.push(row);
+  LineChart.redrawAll();
+}
+
+// ---------- review an exported CSV ----------
+
+let reviewCharts = [];
+
+function closeReview() {
+  for (const c of reviewCharts) c.destroy();
+  reviewCharts = [];
+  $('review').hidden = true;
+  $('tab-live').classList.remove('reviewing');
+  LineChart.redrawAll();
+}
+
+function pidDefByTitle(title) {
+  return Object.values(PIDS).find((d) => d.name === title);
+}
+
+async function openCsv(file) {
+  let parsed;
+  try { parsed = csvToSeries(parseCsv(await file.text())); } catch (e) { setStatus(`Can't open ${file.name}: ${e.message}`, 'err'); return; }
+  closeReview();
+  const { duration, columns } = parsed;
+  const host = $('review-charts');
+  const common = { windowSec: duration, keepAll: true, labels: ['0 s', `${duration.toFixed(0)} s`] };
+  const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+  const range = (pts) => { let lo = Infinity; let hi = -Infinity; for (const [, v] of pts) { lo = Math.min(lo, v); hi = Math.max(hi, v); } return [lo, hi]; };
+  const spec = columns.find((c) => /^Rail pressure specified/.test(c.name));
+  const act = columns.find((c) => /^Rail pressure actual/.test(c.name));
+  if (spec && act) {
+    const c = new LineChart(host, { ...common, title: 'Rail pressure: specified vs actual', unit: 'bar', min: 0, series: ['Specified', 'Actual'], format: (v) => v.toFixed(0) });
+    c.series[0].points = spec.points;
+    c.series[1].points = act.points;
+    c.valueEl.textContent = '';
+    reviewCharts.push(c);
+  }
+  for (const col of columns) {
+    if (spec && act && (col === spec || col === act)) continue;
+    const def = pidDefByTitle(col.title);
+    if (def?.noChart) continue;
+    const c = new LineChart(host, { ...common, title: col.title, unit: col.unit, min: def?.min, max: def?.max, zero: def?.zero ?? col.points.some(([, v]) => v < 0), format: fmt });
+    c.series[0].points = col.points;
+    const [lo, hi] = range(col.points);
+    c.valueEl.textContent = `${fmt(lo)} … ${fmt(hi)}${col.unit ? ` ${col.unit}` : ''}`;
+    reviewCharts.push(c);
+  }
+  const rowsN = Math.max(...columns.map((c) => c.points.length));
+  $('review-title').textContent = `${file.name} · ${rowsN.toLocaleString()} rows · ${duration.toFixed(0)} s · ${reviewCharts.length} charts`;
+  $('review').hidden = false;
+  $('tab-live').classList.add('reviewing');
   LineChart.redrawAll();
 }
 
 async function startPolling() {
   if (state.polling) { state.polling = false; return; }
-  if (!activePids().length) { setStatus('Select at least one supported PID.', 'err'); return; }
+  closeReview();
+  if (!activePids().length && !state.rail.enabled) { setStatus('Select at least one supported PID.', 'err'); return; }
   state.polling = true;
   state.rows = [];
   for (const c of state.charts.values()) c.clear();
+  state.rail.chart?.clear();
   $('live-start').textContent = 'Stop logging';
   setEnabled();
   const t0 = performance.now();
@@ -303,8 +393,12 @@ async function startPolling() {
 
 function exportLive() {
   const pids = [...new Set(state.rows.flatMap((r) => Object.keys(r).filter((k) => /^\d+$/.test(k)).map(Number)))];
-  const header = ['time_iso', 't_s', ...pids.map((p) => `${PIDS[p].name}${PIDS[p].unit ? ` (${PIDS[p].unit})` : ''}`)];
-  const rows = state.rows.map((r) => [r.iso, r.t.toFixed(3), ...pids.map((p) => (r[p] == null ? '' : +r[p].toFixed(4)))]);
+  const rail = state.rows.some((r) => r.railSpec != null || r.railAct != null);
+  const header = ['time_iso', 't_s', ...pids.map((p) => `${PIDS[p].name}${PIDS[p].unit ? ` (${PIDS[p].unit})` : ''}`),
+    ...(rail ? ['Rail pressure specified (bar)', 'Rail pressure actual (bar)'] : [])];
+  const num = (v) => (v == null ? '' : +v.toFixed(4));
+  const rows = state.rows.map((r) => [r.iso, r.t.toFixed(3), ...pids.map((p) => num(r[p])),
+    ...(rail ? [num(r.railSpec), num(r.railAct)] : [])]);
   downloadCsv('live-data', header, rows);
 }
 
@@ -331,6 +425,43 @@ async function readDtcs() {
     body.appendChild(tr);
   }
   renderAssessment();
+  if (rows.some((r) => r[1] === 'Stored')) {
+    try { await readFreezeFrame(); } catch (e) { $('ff-title').textContent = `Freeze frame: ${e.message}`; }
+  } else {
+    $('ff-title').textContent = 'No stored codes, so no freeze frame.';
+    $('ff-body').innerHTML = '';
+  }
+}
+
+async function readFreezeFrame() {
+  const body = $('ff-body');
+  const title = $('ff-title');
+  body.innerHTML = '<tr><td colspan="2" class="muted">Reading…</td></tr>';
+  const head = decodeFreezeFrame(0x02, parseResponse(await obd('020200', 6000)).messages);
+  if (!head?.dtc) {
+    title.textContent = 'No freeze frame stored.';
+    body.innerHTML = '';
+    return;
+  }
+  title.textContent = `Engine conditions at the moment ${head.dtc}${describeDtc(head.dtc) ? ` (${describeDtc(head.dtc)})` : ''} was stored (frame 0, ${ecuName(head.ecu)}):`;
+  let supported = null;
+  try {
+    const m = parseResponse(await obd('020000', 6000)).messages.find((x) => x.data[0] === 0x42 && x.data[1] === 0x00);
+    if (m) supported = new Set(decodeSupported(0x00, m.data.slice(3)));
+  } catch {}
+  body.innerHTML = '';
+  for (const pid of FREEZE_PIDS) {
+    if (supported && !supported.has(pid)) continue;
+    let d = null;
+    try { d = decodeFreezeFrame(pid, parseResponse(await obd(`02${hex(pid)}00`)).messages); } catch {}
+    if (!d) continue;
+    const def = PIDS[pid];
+    const tr = document.createElement('tr');
+    const val = def.format ? def.format(d.value) : `${+d.value.toFixed(2)}${def.unit ? ` ${def.unit}` : ''}`;
+    [def.name, val].forEach((c, i) => { const td = document.createElement('td'); td.textContent = c; if (i) td.className = 'num'; tr.appendChild(td); });
+    body.appendChild(tr);
+  }
+  if (!body.children.length) body.innerHTML = '<tr><td colspan="2" class="muted">The ECU stored a freeze frame but returned no parameters.</td></tr>';
 }
 
 async function clearDtcs() {
@@ -519,6 +650,9 @@ function wire() {
     state.selected = new Set(presetFor(state.engine));
     renderPidList();
     buildCharts();
+    state.rail.enabled = state.engine === 'tdi';
+    $('live-rail').checked = state.rail.enabled;
+    buildRailChart();
     applyEngine();
   });
   $('preset-none').addEventListener('click', () => { state.selected.clear(); renderPidList(); buildCharts(); });
@@ -526,8 +660,13 @@ function wire() {
     for (const c of state.charts.values()) c.destroy();
     state.charts.clear();
     buildCharts();
+    buildRailChart();
   });
+  $('live-rail').checked = state.rail.enabled;
+  $('live-rail').addEventListener('change', () => { state.rail.enabled = $('live-rail').checked; buildRailChart(); });
   $('live-export').addEventListener('click', exportLive);
+  $('live-open').addEventListener('change', (e) => { if (e.target.files[0]) openCsv(e.target.files[0]); e.target.value = ''; });
+  $('review-close').addEventListener('click', closeReview);
   $('dtc-read').addEventListener('click', () => readDtcs().catch((e) => setStatus(e.message, 'err')));
   $('dtc-clear').addEventListener('click', () => clearDtcs().catch((e) => setStatus(e.message, 'err')));
   $('mf-read').addEventListener('click', () => readMisfires().catch((e) => setStatus(e.message, 'err')));
@@ -549,6 +688,7 @@ let measuring = null;
 checkCompat();
 wire();
 applyEngine();
+initBackLeak($('backleak'));
 measuring = initMeasuring({
   elm: () => state.elm,
   connected: () => state.connected,
@@ -558,7 +698,26 @@ measuring = initMeasuring({
 });
 renderPidList();
 buildCharts();
+buildRailChart();
 renderBars($('mf-current'), 'current');
 renderBars($('mf-ewma'), 'ewma');
 setEnabled();
 window.carScan = state; // handy for debugging in DevTools
+
+// ---------- installable / offline ----------
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
+}
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install-btn').hidden = false;
+});
+$('install-btn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('install-btn').hidden = true;
+});
