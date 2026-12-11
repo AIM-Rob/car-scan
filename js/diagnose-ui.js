@@ -2,7 +2,7 @@
 import { hex, parseResponse, decodePid } from './obd.js';
 import { parseReadDid, decodeDid, normaliseDid } from './uds.js';
 import { RailReader } from './rail.js';
-import { cylinderStats, railStats, checkConditions, diagnose, idleQuality, analyseColdStart, diagnoseCold } from './diagnose.js';
+import { cylinderStats, railStats, checkConditions, diagnose, idleQuality, analyseColdStart, diagnoseCold, summariseMarkers } from './diagnose.js';
 import { LineChart } from './chart.js';
 import { assessBackLeak } from './backleak.js';
 import { toEvidence } from './vwdtc.js';
@@ -207,6 +207,16 @@ export function initDiagnose(ctx) {
 
   // ---- cold start test ----
   let stopLogging = false;
+  let markTarget = null; // { log, now } while the cold test is logging
+  function markSymptom() {
+    if (!markTarget) return;
+    const t = markTarget.now();
+    const label = `Symptom ${markTarget.log.markers.length + 1}`;
+    markTarget.log.markers.push({ t, label });
+    LineChart.markAll(t, label);
+    $('dx-mark').textContent = `Mark symptom now (${markTarget.log.markers.length})`;
+  }
+
   async function runCold() {
     begin(COLD_STEPS);
     const ev = { mode: 'cold', engine: 'tdi', when: Date.now() };
@@ -224,7 +234,7 @@ export function initDiagnose(ctx) {
       step('cold', coldOk ? 'done' : 'warn', `Coolant ${coolant?.toFixed(0) ?? '?'} °C, intake air ${iat?.toFixed(0) ?? '?'} °C${coldOk ? '' : '. Not a true cold start (best after sitting 6+ hours), continuing anyway.'}`);
 
       // Start
-      const log = { samples: [], crankT: null, startT: null };
+      const log = { samples: [], crankT: null, startT: null, markers: [] };
       const t0 = performance.now();
       const now = () => (performance.now() - t0) / 1000;
       log.samples.push({ t: 0, rpm: await readPid(0x0c), coolant, iat });
@@ -257,6 +267,9 @@ export function initDiagnose(ctx) {
       const rpmChart = new LineChart(live, { title: 'Engine RPM', unit: 'rpm', windowSec: 120, min: 0, format: (v) => v.toFixed(0) });
       const devChart = new LineChart(live, { title: 'Injection deviation: highest vs lowest cylinder', unit, windowSec: 120, series: ['Highest', 'Lowest'], format: (v) => v.toFixed(2) });
       $('dx-stop').hidden = false;
+      markTarget = { log, now };
+      $('dx-mark').hidden = false;
+      $('dx-mark').textContent = 'Mark symptom now';
       let i = 0;
       let lastCoolant = coolant;
       const logStart = now();
@@ -283,7 +296,9 @@ export function initDiagnose(ctx) {
         if (duration === 'warm' && lastCoolant >= 80) break;
         i++;
       }
-      step('log', 'done', `${log.samples.length} samples over ${(now() - logStart).toFixed(0)} s, ${coolant?.toFixed(0)} → ${lastCoolant?.toFixed(0)} °C${cylAvailable === false ? ` (per-cylinder DIDs not answered by this ECU; from ${source})` : ''}`);
+      markTarget = null;
+      $('dx-mark').hidden = true;
+      step('log', 'done', `${log.markers.length ? `${log.markers.length} symptom marker(s) · ` : ''}${log.samples.length} samples over ${(now() - logStart).toFixed(0)} s, ${coolant?.toFixed(0)} → ${lastCoolant?.toFixed(0)} °C${cylAvailable === false ? ` (per-cylinder DIDs not answered by this ECU; from ${source})` : ''}`);
 
       // Analyse
       step('analysis', 'running', 'Analysing…');
@@ -294,6 +309,17 @@ export function initDiagnose(ctx) {
       ev.cylSource = cylAvailable ? source : null;
       const hot = latestReport('hot');
       ev.result = diagnoseCold(ev.analysis, { dtcs: ev.dtcs, limit, unit, hot });
+      ev.markers = summariseMarkers(log.samples, log.markers);
+      if (ev.markers.length) {
+        const cyl = ev.markers.map((m) => m.cylinderMovedMost).filter(Boolean);
+        const top = [1, 2, 3, 4].map((c) => [c, cyl.filter((x) => x === c).length]).sort((a, b) => b[1] - a[1])[0];
+        if (top[1] >= Math.max(1, Math.ceil(ev.markers.length / 2))) {
+          ev.result.findings.unshift({ level: 'critical', text: `At ${top[1]} of your ${ev.markers.length} marked moment(s), cylinder ${top[0]}'s fuel correction moved more than any other. The ECU was fighting that cylinder when the revs went wrong.` });
+        }
+        const rises = ev.markers.filter((m) => m.rpmMax != null && m.rpmTypical != null && m.rpmMax - m.rpmTypical > 200).length;
+        if (rises) ev.result.findings.push({ level: 'info', text: `At ${rises} marked moment(s) the revs were more than 200 rpm above the typical idle, so the logged data captured the symptom.` });
+        else ev.result.findings.push({ level: 'info', text: 'At your marked moments the logged revs were close to typical. The symptom may be quicker than the sampling, or felt rather than seen in rpm.' });
+      }
       if (hot) ev.comparedWith = hot.when;
       step('analysis', 'done', ev.result.headline);
       lastReport = ev;
@@ -303,6 +329,8 @@ export function initDiagnose(ctx) {
       ctx.setStatus(e.message, 'err');
       for (const [id] of STEPS) if (['running', 'action'].includes($(`dx-step-${id}`)?.className)) step(id, 'skipped', e.message);
     } finally {
+      markTarget = null;
+      $('dx-mark').hidden = true;
       end();
     }
   }
@@ -466,8 +494,14 @@ export function initDiagnose(ctx) {
     rc.series[0].points = s.filter((x) => Number.isFinite(x.rpm)).map((x) => [x.t, x.rpm]);
     const cc = new LineChart(charts, { ...common, title: 'Coolant temperature', unit: '°C', format: (v) => v.toFixed(0) });
     cc.series[0].points = s.filter((x) => Number.isFinite(x.coolant)).map((x) => [x.t, x.coolant]);
-    for (const c of [rc, cc]) c.valueEl.textContent = '';
+    for (const c of [rc, cc]) { c.valueEl.textContent = ''; c.markers = ev.log.markers ?? []; }
     LineChart.redrawAll();
+    if (ev.markers?.length) {
+      box.append(el('h3', 'Your symptom markers'));
+      const mul = el('ul', null, 'notes');
+      for (const m of ev.markers) mul.append(el('li', m.text, 'warning'));
+      box.append(mul, el('p', 'Each summary covers the 5 s before your tap (when you noticed) to 2 s after, compared with the rest of the log.', 'muted'));
+    }
 
     box.append(el('h3', 'Start and idle quality'));
     const facts = [];
@@ -590,6 +624,7 @@ export function initDiagnose(ctx) {
   $('dx-run').addEventListener('click', run);
   $('dx-skip').addEventListener('click', () => { skipWarmup = true; });
   $('dx-stop').addEventListener('click', () => { stopLogging = true; });
+  $('dx-mark').addEventListener('click', markSymptom);
   const syncMode = () => {
     const cold = mode() === 'cold';
     document.querySelectorAll('.dx-hot-opt').forEach((e) => { e.hidden = cold; });

@@ -392,3 +392,49 @@ export function diagnoseCold(a, { dtcs = [], limit = 1.5, unit = '', hot = null 
   findings.sort((x, y) => LEVEL_RANK[y.level] - LEVEL_RANK[x.level]);
   return { level, headline, suspects, findings, nextSteps: [...new Set(steps)] };
 }
+
+// ---------- symptom markers ----------
+
+/**
+ * Describe what the engine was doing around each symptom marker.
+ * samples: [{ t, rpm?, coolant?, railSpec?, railAct?, dev?: [4] }]; markers: [{ t, label? }].
+ * Looks from `before` s before the tap (the owner taps after noticing) to `after` s after it,
+ * and compares with everything outside the marker windows.
+ */
+export function summariseMarkers(samples, markers, { before = 5, after = 2 } = {}) {
+  if (!markers?.length) return [];
+  const inWin = (t, m) => t >= m.t - before && t <= m.t + after;
+  const base = samples.filter((x) => !markers.some((m) => inWin(x.t, m)));
+  const med = (a) => { const v = a.filter(Number.isFinite).sort((p, q) => p - q); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  const baseRpm = med(base.map((x) => x.rpm).filter((r) => r > 300));
+  const baseDev = [0, 1, 2, 3].map((i) => med(base.map((x) => x.dev?.[i])));
+  return markers.map((m, n) => {
+    const w = samples.filter((x) => inWin(x.t, m));
+    const rpm = w.map((x) => x.rpm).filter(Number.isFinite);
+    let coolant = null;
+    for (const x of samples) { if (x.t > m.t) break; if (Number.isFinite(x.coolant)) coolant = x.coolant; }
+    const gaps = w.filter((x) => Number.isFinite(x.railSpec) && Number.isFinite(x.railAct)).map((x) => x.railAct - x.railSpec);
+    const dev = [0, 1, 2, 3].map((i) => { const v = w.map((x) => x.dev?.[i]).filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+    const out = {
+      n: n + 1, t: m.t, label: m.label ?? '', coolant,
+      rpmMax: rpm.length ? Math.max(...rpm) : null, rpmMin: rpm.length ? Math.min(...rpm) : null, rpmTypical: baseRpm,
+      railWorstGap: gaps.length ? Math.min(...gaps) : null, dev, samples: w.length,
+    };
+    const parts = [`Marker ${out.n} at ${m.t.toFixed(0)} s${coolant != null ? ` (${coolant.toFixed(0)} °C)` : ''}`];
+    if (out.rpmMax != null) {
+      const rise = baseRpm != null ? out.rpmMax - baseRpm : null;
+      parts.push(`revs ${out.rpmMin.toFixed(0)}–${out.rpmMax.toFixed(0)} rpm${rise != null ? ` (typical ${baseRpm.toFixed(0)}, ${rise >= 0 ? '+' : ''}${rise.toFixed(0)})` : ''}`);
+    }
+    if (out.railWorstGap != null) parts.push(`rail pressure ${out.railWorstGap >= 0 ? '+' : ''}${out.railWorstGap.toFixed(0)} bar vs specified`);
+    if (dev.some((d) => d != null)) {
+      // Which cylinder moved most compared with its own typical value?
+      const shift = dev.map((d, i) => (d != null && baseDev[i] != null ? d - baseDev[i] : d != null ? d : null));
+      const idx = shift.reduce((best, v, i) => (v != null && (best < 0 || Math.abs(v) > Math.abs(shift[best])) ? i : best), -1);
+      parts.push(`deviation ${dev.map((d, i) => `c${i + 1} ${d != null ? d.toFixed(2) : '–'}`).join(' ')}`);
+      if (idx >= 0 && Math.abs(shift[idx]) >= 0.5) parts.push(`cylinder ${idx + 1} moved most (${shift[idx] >= 0 ? '+' : ''}${shift[idx].toFixed(2)} vs its typical)`);
+      out.cylinderMovedMost = idx >= 0 && Math.abs(shift[idx]) >= 0.5 ? idx + 1 : null;
+    }
+    out.text = parts.join(' · ');
+    return out;
+  });
+}

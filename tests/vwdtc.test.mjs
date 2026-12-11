@@ -38,3 +38,12 @@ test('status labels', () => {
   assert.equal(statusLabel(STATUS.confirmed), 'Intermittent');
   assert.equal(statusLabel(STATUS.pending), 'Pending');
 });
+
+test('extended data / snapshot request and raw parse', async () => {
+  const { dtcRecordRequest, parseDtcRecord } = await import('../js/vwdtc.js');
+  const d = { bytes: [0x02, 0x69, 0x00] };
+  assert.equal(dtcRecordRequest(d, '06'), '19060269 00FF'.replace(' ', ''));
+  const r = parseDtcRecord(msgs('7E8', [0x59, 0x06, 0x02, 0x69, 0x00, 0x2f, 0x01, 0x05, 0x02]), '06', '7E8');
+  assert.deepEqual(r, { ok: true, status: 0x2f, raw: [0x01, 0x05, 0x02] });
+  assert.equal(parseDtcRecord(msgs('7E8', [0x7f, 0x19, 0x31]), '04', '7E8').ok, false);
+});

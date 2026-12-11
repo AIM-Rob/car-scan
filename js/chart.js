@@ -22,6 +22,7 @@ export class LineChart {
     series = [''], labels = null, keepAll = false,
   }) {
     Object.assign(this, { title, unit, format, min, max, zero, windowSec, labels, keepAll });
+    this.markers = []; // [{ t, label }] symptom markers
     this.series = series.map((name, i) => ({ name, color: SERIES_VARS[i] ?? SERIES_VARS[0], points: [] }));
     this.el = document.createElement('figure');
     this.el.className = 'chart';
@@ -54,6 +55,9 @@ export class LineChart {
 
   static redrawAll() { for (const c of charts) c.draw(); }
 
+  /** Add a symptom marker (time in the chart's own seconds) to every live (non-review) chart. */
+  static markAll(t, label = '') { for (const c of charts) if (!c.keepAll) c.markers.push({ t, label }); LineChart.redrawAll(); }
+
   /** Back-compat: single-series charts read/write points directly. */
   get points() { return this.series[0].points; }
 
@@ -73,7 +77,7 @@ export class LineChart {
       .join(' / ') + u;
   }
 
-  clear() { for (const s of this.series) s.points = []; this.valueEl.textContent = '–'; this.draw(); }
+  clear() { for (const s of this.series) s.points = []; this.markers = []; this.valueEl.textContent = '–'; this.draw(); }
 
   _tMax() {
     let t = -Infinity;
@@ -171,6 +175,22 @@ export class LineChart {
         if (i === 0) ctx.moveTo(L.x(t), L.y(v)); else ctx.lineTo(L.x(t), L.y(v));
       }
       ctx.stroke();
+    }
+
+    // Symptom markers: dashed vertical line + small flag.
+    if (this.markers.length) {
+      ctx.save();
+      ctx.strokeStyle = css('--warning');
+      ctx.fillStyle = css('--warning');
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      for (const m of this.markers) {
+        if (m.t < L.tMin || m.t > L.tMax + 0.5) continue;
+        const mx = Math.round(L.x(m.t)) + 0.5;
+        ctx.beginPath(); ctx.moveTo(mx, L.pad.t); ctx.lineTo(mx, h - L.pad.b); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(mx, L.pad.t); ctx.lineTo(mx + 7, L.pad.t + 4); ctx.lineTo(mx, L.pad.t + 8); ctx.fill();
+      }
+      ctx.restore();
     }
 
     // Crosshair + tooltip. Live charts share absolute time; review charts share the fraction across.

@@ -7,7 +7,10 @@
 - [x] VW fault memory via UDS 0x19 for all modules (manufacturer codes + status), clear via 0x14 with re-check.
 - [x] Adapter robustness: echo, retries, unsolicited reset, stall detection, spaces/headers-off replies.
 - [x] First-connection self-test + shareable report, debug bundle, replay of recorded sessions.
-- [ ] VW freeze frame / extended data (0x19 04/06: occurrence count, mileage) for the engine's codes.
+- [x] VW extended data / snapshot per code (0x19 06/04), shown raw.
+- [x] Symptom markers in Live data and the cold start test.
+- [ ] **Waiting on the owner's first real-car self-test / debug bundle** (Veepeak BLE+) before further work:
+      confirm injector DIDs, 121E scaling, ATFCSH support, BLE timing; then tune thresholds on real data.
 
 - [x] Engine confirmed: 2014 1.6 TDI. Diesel preset + engine selector added.
 - [x] Per-cylinder measuring values (UDS 0x22) with OBDb candidate DIDs + DID scanner.

@@ -60,6 +60,12 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   per-command replies in recorded order (then repeats the last), unknown AT → OK, unknown request → NO DATA
   (listed in `transport.misses`). **To debug a user's real-car problem: load their bundle via Adapter →
   Replay a recorded session.** Debug bundle = `buildDebugBundle()` in app.js.
+- Symptom markers: `LineChart.markAll(t)` / `chart.markers`; `summariseMarkers(samples, markers)` in diagnose.js
+  (window 5 s before → 2 s after each tap vs the rest of the log). Live data (`#live-mark`, CSV `marker` column,
+  `markersFromCsv` for reopened files) and the cold start test (`#dx-mark`, report section + finding when the
+  same cylinder moves most at most markers).
+- VW extended data/snapshot: `dtcRecordRequest`/`parseDtcRecord` (19 06/19 04 per DTC) in vwdtc.js; shown **raw**
+  in the fault table's Details (record layout unpublished; never interpret it without a verified source).
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.

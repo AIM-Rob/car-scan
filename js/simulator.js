@@ -213,6 +213,16 @@ export class SimulatorTransport {
       if (!recs) return this._reply('NO DATA\r\r>');
       return this._send(hdr === '7E0' ? '7E8' : SIM_MODULES[hdr].res, [0x59, 0x02, 0xff, ...recs.flat()]);
     }
+    if (sid === 0x19 && (b[1] === 0x06 || b[1] === 0x04) && b.length === 6) {
+      const hdr = this.hdr ?? '7DF';
+      const recs = hdr === '7DF' ? null : this._udsDtcs(hdr);
+      const rec = recs?.find((x) => x[0] === b[2] && x[1] === b[3] && x[2] === b[4]);
+      if (!recs) return this._reply('NO DATA\r\r>');
+      const res = hdr === '7E0' ? '7E8' : SIM_MODULES[hdr].res;
+      if (!rec) return this._send(res, [0x7f, 0x19, 0x31]);
+      const body = b[1] === 0x06 ? [0x01, 0x05, 0x02, 0x1a, 0x03, 0x00, 0x2e, 0x9c] : [0x01, 0x03, 0xf4, 0x0c, 0x0c, 0x30];
+      return this._send(res, [0x59, b[1], ...rec, ...body]);
+    }
     if (sid === 0x14) {
       const hdr = this.hdr ?? '7DF';
       if (hdr === '7E0') {
