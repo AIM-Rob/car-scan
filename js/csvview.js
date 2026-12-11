@@ -58,3 +58,14 @@ export function csvToSeries(rows) {
   const duration = Math.max(1, ...columns.map((col) => col.points[col.points.length - 1][0]));
   return { duration, columns };
 }
+
+/** Symptom markers from an exported CSV: rows whose "marker" column is filled. Returns [{ t, label }]. */
+export function markersFromCsv(rows) {
+  const [header, ...data] = rows;
+  const iM = header.indexOf('marker');
+  if (iM < 0) return [];
+  const iT = header.indexOf('t_s');
+  const iIso = header.indexOf('time_iso');
+  const t0 = iIso >= 0 && data[0] ? Date.parse(data[0][iIso]) : 0;
+  return data.filter((r) => r[iM]).map((r) => ({ t: iT >= 0 ? Number(r[iT]) : (Date.parse(r[iIso]) - t0) / 1000, label: r[iM] }));
+}

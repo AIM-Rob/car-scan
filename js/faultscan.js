@@ -1,7 +1,8 @@
 // VW fault memory auto-scan across modules (UDS 0x19) with per-module clear (0x14) + re-check.
 import { parseResponse } from './obd.js';
 import { MODULES, targetModule, restoreDefault } from './modules.js';
-import { READ_DTCS, CLEAR_DTCS, parseUdsDtcs, parseClear } from './vwdtc.js';
+import { READ_DTCS, CLEAR_DTCS, parseUdsDtcs, parseClear, dtcRecordRequest, parseDtcRecord } from './vwdtc.js';
+import { hex } from './obd.js';
 import { compareAfterClear } from './diagnose.js';
 
 /** Engine ECU only (7E0 → 7E8). The adapter's default flow control already suits 7E0/7E8. */
@@ -39,6 +40,10 @@ export function initFaultScan(ctx) {
         const tr = el('tr', null, d.active ? 'vw-active' : '');
         tr.append(el('td', i === 0 ? name : ''), el('td', d.full, 'mono'), el('td', d.desc || 'Look this code up for VW (OBDeleven/VCDS show the full text)'), el('td', `${d.state}${d.warningLamp ? ' · warning lamp' : ''}`));
         const td = el('td');
+        const det = el('button', 'Details');
+        det.disabled = running || !ctx.idle();
+        det.addEventListener('click', () => details(r, d));
+        td.append(det);
         if (i === 0) {
           const b = el('button', 'Clear & re-check…', 'danger');
           b.disabled = running || !ctx.idle();
@@ -47,6 +52,15 @@ export function initFaultScan(ctx) {
         }
         tr.append(td);
         body.append(tr);
+        if (d.details) {
+          const dr = el('tr', null, 'vw-details');
+          const dtd = el('td', null, 'mono');
+          dtd.colSpan = 5;
+          dtd.append(el('div', `${d.full}: ${d.details.join(' · ')}`));
+          dtd.append(el('div', 'Raw bytes as stored by the module. VW doesn\'t publish this record layout (it usually holds an occurrence counter, mileage and time), so Car Scan doesn\'t guess. Compare with VCDS/OBDeleven, or send them with a debug bundle.', 'muted'));
+          dr.append(dtd);
+          body.append(dr);
+        }
       });
       if (r.note) { const tr = el('tr'); const td = el('td', r.note, 'cyl-note'); td.colSpan = 5; tr.append(td); body.append(tr); }
     }
@@ -124,6 +138,29 @@ export function initFaultScan(ctx) {
       render();
       ctx.afterClear?.();
     }
+  }
+
+  /** Extended data + snapshot records for one code, shown raw (VW's layout isn't published). */
+  async function details(r, d) {
+    running = true;
+    ctx.setBusy(true);
+    const lines = [];
+    try {
+      await targetModule(ctx.elm(), r.m);
+      for (const [sub, name] of [['06', 'Extended data'], ['04', 'Snapshot (freeze frame)']]) {
+        const rec = parseDtcRecord(parseResponse(await ctx.elm().send(dtcRecordRequest(d, sub), 3000)).messages, sub, r.m.res);
+        lines.push(`${name}: ${rec?.ok ? (rec.raw.length ? rec.raw.map((x) => hex(x)).join(' ') : 'empty') : `not available (${rec?.text ?? 'no reply'})`}`);
+      }
+    } catch (e) {
+      lines.push(`Couldn't read details: ${e.message}`);
+    } finally {
+      await restoreDefault(ctx.elm());
+      running = false;
+      ctx.setBusy(false);
+    }
+    d.details = lines;
+    render();
+    ctx.setStatus(`Read details for ${d.full}.`, 'ok');
   }
 
   $('vw-scan').addEventListener('click', scan);

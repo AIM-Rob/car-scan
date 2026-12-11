@@ -11,8 +11,8 @@ import { LineChart } from './chart.js';
 import { initMeasuring } from './measuring.js';
 import { RailReader } from './rail.js';
 import { initBackLeak } from './backleak.js';
-import { parseCsv, csvToSeries } from './csvview.js';
-import { compareAfterClear } from './diagnose.js';
+import { parseCsv, csvToSeries, markersFromCsv } from './csvview.js';
+import { compareAfterClear, summariseMarkers } from './diagnose.js';
 import { initDiagnose } from './diagnose-ui.js';
 import { initModules } from './modules.js';
 import { initFaultScan, readEngineVwDtcs } from './faultscan.js';
@@ -340,7 +340,9 @@ function pidDefByTitle(title) {
 
 async function openCsv(file) {
   let parsed;
-  try { parsed = csvToSeries(parseCsv(await file.text())); } catch (e) { setStatus(`Can't open ${file.name}: ${e.message}`, 'err'); return; }
+  let csvRows;
+  try { csvRows = parseCsv(await file.text()); parsed = csvToSeries(csvRows); } catch (e) { setStatus(`Can't open ${file.name}: ${e.message}`, 'err'); return; }
+  const fileMarkers = markersFromCsv(csvRows);
   closeReview();
   const { duration, columns } = parsed;
   const host = $('review-charts');
@@ -370,6 +372,16 @@ async function openCsv(file) {
   $('review-title').textContent = `${file.name} · ${rowsN.toLocaleString()} rows · ${duration.toFixed(0)} s · ${reviewCharts.length} charts`;
   $('review').hidden = false;
   $('tab-live').classList.add('reviewing');
+  for (const c of reviewCharts) c.markers = fileMarkers;
+  if (fileMarkers.length) {
+    const col = (re) => columns.find((c) => re.test(c.name));
+    const byT = new Map();
+    const put = (c, key) => { for (const [t, v] of c?.points ?? []) { const o = byT.get(t) ?? { t }; o[key] = v; byT.set(t, o); } };
+    put(col(/^Engine RPM/), 'rpm'); put(col(/^Coolant temp/), 'coolant');
+    put(col(/^Rail pressure specified/), 'railSpec'); put(col(/^Rail pressure actual/), 'railAct');
+    const samples = [...byT.values()].sort((a, b) => a.t - b.t);
+    renderLiveMarkers(summariseMarkers(samples, fileMarkers));
+  } else $('live-markers').innerHTML = '';
   LineChart.redrawAll();
 }
 
@@ -379,11 +391,15 @@ async function startPolling() {
   if (!activePids().length && !state.rail.enabled) { setStatus('Select at least one supported PID.', 'err'); return; }
   state.polling = true;
   state.rows = [];
+  state.markers = [];
+  $('live-markers').innerHTML = '';
   for (const c of state.charts.values()) c.clear();
   state.rail.chart?.clear();
   $('live-start').textContent = 'Stop logging';
+  $('live-mark').hidden = false;
   setEnabled();
   const t0 = performance.now();
+  state.pollT0 = t0;
   let batch = $('live-batch').checked;
   let cycles = 0;
   let rateT = performance.now();
@@ -412,7 +428,30 @@ async function startPolling() {
   }
   state.polling = false;
   $('live-start').textContent = 'Start logging';
+  $('live-mark').hidden = true;
   setEnabled();
+  renderLiveMarkers();
+}
+
+/** Samples in the shape summariseMarkers expects, from live rows. */
+const rowsToSamples = (rows) => rows.map((r) => ({ t: r.t, rpm: r[0x0c], coolant: r[0x05], railSpec: r.railSpec, railAct: r.railAct }));
+
+function markSymptom() {
+  if (!state.polling) return;
+  const t = (performance.now() - state.pollT0) / 1000;
+  const label = `Symptom ${state.markers.length + 1}`;
+  state.markers.push({ t, label });
+  LineChart.markAll(t, label);
+  $('live-mark').textContent = `Mark symptom now (${state.markers.length})`;
+  setStatus(`${label} marked at ${t.toFixed(0)} s. Keep logging; the summary appears when you stop.`, 'ok');
+}
+
+function renderLiveMarkers(list = null) {
+  const ul = $('live-markers');
+  ul.innerHTML = '';
+  const sums = list ?? summariseMarkers(rowsToSamples(state.rows), state.markers ?? []);
+  for (const m of sums) { const li = document.createElement('li'); li.className = 'warning'; li.textContent = m.text; ul.appendChild(li); }
+  $('live-mark').textContent = 'Mark symptom now';
 }
 
 function exportLive() {
@@ -421,8 +460,16 @@ function exportLive() {
   const header = ['time_iso', 't_s', ...pids.map((p) => `${PIDS[p].name}${PIDS[p].unit ? ` (${PIDS[p].unit})` : ''}`),
     ...(rail ? ['Rail pressure specified (bar)', 'Rail pressure actual (bar)'] : [])];
   const num = (v) => (v == null ? '' : +v.toFixed(4));
-  const rows = state.rows.map((r) => [r.iso, r.t.toFixed(3), ...pids.map((p) => num(r[p])),
-    ...(rail ? [num(r.railSpec), num(r.railAct)] : [])]);
+  // Each marker goes on the row closest to the moment it was tapped.
+  const markerAt = new Map();
+  for (const m of state.markers ?? []) {
+    let best = 0;
+    state.rows.forEach((r, i) => { if (Math.abs(r.t - m.t) < Math.abs(state.rows[best].t - m.t)) best = i; });
+    if (state.rows.length) markerAt.set(best, [markerAt.get(best), m.label].filter(Boolean).join('; '));
+  }
+  header.push('marker');
+  const rows = state.rows.map((r, i) => [r.iso, r.t.toFixed(3), ...pids.map((p) => num(r[p])),
+    ...(rail ? [num(r.railSpec), num(r.railAct)] : []), markerAt.get(i) ?? '']);
   downloadCsv('live-data', header, rows);
 }
 
@@ -785,6 +832,7 @@ function wire() {
   $('live-rail').checked = state.rail.enabled;
   $('live-rail').addEventListener('change', () => { state.rail.enabled = $('live-rail').checked; buildRailChart(); });
   $('live-export').addEventListener('click', exportLive);
+  $('live-mark').addEventListener('click', markSymptom);
   $('live-open').addEventListener('change', (e) => { if (e.target.files[0]) openCsv(e.target.files[0]); e.target.value = ''; });
   $('review-close').addEventListener('click', closeReview);
   $('dtc-read').addEventListener('click', () => readDtcs().catch((e) => setStatus(e.message, 'err')));

@@ -68,6 +68,8 @@
         coolant sensor agrees with the air temperature, times the crank, then logs revs, each cylinder's <em>injection quantity
         deviation</em> and rail pressure as it warms. It measures idle hunting and high idle, and shows whether one cylinder misbehaves
         only when cold. Cold-only problems point at that cylinder's glow plug or a sticking injector.
+        Tap <strong>Mark symptom now</strong> whenever the revs go high or the engine feels wrong. The report shows what each
+        cylinder, the revs and the rail pressure were doing at that moment.
         <br><strong>Hot test</strong>: after a drive, at warm idle. Most reliable per-cylinder numbers, plus rail pressure and your
         latest back-leak test. If you've done both, each report compares with the other.
         <br><strong>Before you start:</strong> parked, handbrake on, neutral, A/C and lights off, hands and feet off the controls.
@@ -80,6 +82,7 @@
         </fieldset>
         <button id="dx-run" class="primary" disabled>Run check</button>
         <button id="dx-skip" hidden>Run anyway (not warm yet)</button>
+        <button id="dx-mark" class="mark-btn" hidden>Mark symptom now</button>
         <button id="dx-stop" hidden>Stop logging &amp; analyse</button>
         <label class="dx-hot-opt">Sample for
           <select id="dx-seconds"><option value="20">20 s</option><option value="30" selected>30 s</option><option value="60">60 s</option></select>
@@ -130,6 +133,7 @@
     <section id="tab-live" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="live-start" class="primary" disabled>Start logging</button>
+        <button id="live-mark" class="mark-btn" hidden>Mark symptom now</button>
         <button id="preset-injector">Injector preset</button>
         <button id="preset-none">Clear selection</button>
         <label>Window
@@ -149,6 +153,7 @@
         <div class="banner info review-bar"><span>Reviewing <strong id="review-title"></strong></span> <button id="review-close">Close file</button></div>
         <div id="review-charts" class="charts"></div>
       </div>
+      <ul id="live-markers" class="notes"></ul>
       <div id="rail-wrap" class="rail-wrap" hidden>
         <div id="rail-chart"></div>
         <p id="rail-note" class="rail-note muted">Start logging to compare what the ECU asks for with what the rail actually holds.

@@ -62,6 +62,7 @@ export function parseUdsDtcs(messages, ecu = null) {
         const code = decodeDtc(a, b);
         dtcs.push({
           code,
+          bytes: [a, b, ftb],
           ftb,
           full: `${code} ${hex(ftb)}`,
           status: st,
@@ -94,4 +95,25 @@ export function parseClear(messages, ecu = null) {
 /** Map UDS DTCs to the {code, type} shape the diagnosis engine uses. */
 export function toEvidence(dtcs) {
   return dtcs.map((d) => ({ code: d.code, type: d.status & STATUS.confirmed || d.active ? 'Stored' : 'Pending', source: 'VW', ftb: d.ftb }));
+}
+
+/** Request for one DTC's extended data (sub 06) or snapshot (sub 04), all records. */
+export function dtcRecordRequest(dtc, sub) {
+  return `19${sub}${dtc.bytes.map((x) => hex(x)).join('')}FF`;
+}
+
+/**
+ * Parse "59 <sub> <DTC 3 bytes> <status> <records...>". The record layout is manufacturer-specific
+ * and VW doesn't publish it, so the records are returned raw (never interpreted).
+ * Returns { ok:true, status, raw:number[] } | { ok:false, text } | null.
+ */
+export function parseDtcRecord(messages, sub, ecu = null) {
+  const subByte = parseInt(sub, 16);
+  for (const m of messages) {
+    if (ecu && m.ecu && m.ecu !== ecu) continue;
+    const d = m.data;
+    if (d[0] === 0x59 && d[1] === subByte) return { ok: true, status: d[5], raw: d.slice(6) };
+    if (d[0] === 0x7f && d[1] === 0x19 && d[2] !== 0x78) return { ok: false, text: NRC[d[2]] ?? `NRC 0x${hex(d[2])}` };
+  }
+  return null;
 }

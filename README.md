@@ -3,6 +3,9 @@
 A browser app for chasing a suspected **injector fault**. Plug an ELM327-compatible adapter into the
 OBD port, open the page in Chrome or Edge, and you get:
 
+- **Mark symptom now**: a big button during Live data logging and the cold start test. Tap it when the revs
+  go high; markers appear on the charts, in CSV exports (reopened files show them too) and in the report,
+  with what the revs, rail pressure and each cylinder's correction were doing at that moment.
 - **Self-test** (first thing with a new adapter): about 20 s, read-only. Checks the adapter, battery voltage,
   protocol, reply format and speed, the engine ECU's VW diagnostics, which per-cylinder injector values answer,
   rail pressure, VW fault memory and other modules, then says which features will work. **Copy report** to
@@ -28,6 +31,7 @@ OBD port, open the page in Chrome or Edge, and you get:
   **Clear & re-check** saves a snapshot first, then reports which codes came back. Clear history is kept.
   **VW fault memory (all modules)**: a VCDS-style scan of every module's own fault list (e.g. `P0269 00`,
   active vs intermittent, manufacturer codes), with clear & re-check per module or all at once.
+  **Details** shows each code's extended data and snapshot record as raw bytes (VW's layout isn't published).
 - **Per-cylinder (measuring values)**: reads VW engine-ECU data over UDS. Includes a ready-made
   **Golf Mk7 TDI profile** (injection quantity deviation per cylinder, from the open OBDb database),
   a side-by-side cylinder comparison that flags outliers, CSV logging, and a DID scanner/change finder.
