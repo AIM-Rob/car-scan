@@ -61,8 +61,24 @@ const BLE_SERVICES = [
   '0000fff0-0000-1000-8000-00805f9b34fb',
 ];
 
+// Names BLE OBD adapters commonly advertise (Veepeak OBDCheck BLE/BLE+, Vgate iCar, OBDLink CX, clones).
+const BLE_NAME_PREFIXES = ['VEEPEAK', 'Veepeak', 'OBD', 'Obd', 'obd', 'IOS-Vlink', 'vLinker', 'Vgate', 'V-LINK', 'OBDLink', 'ELM', 'Android-Vlink', 'KONNWEI', 'Carista'];
+
+/** Options for navigator.bluetooth.requestDevice. With showAll, every nearby device is listed. */
+export function bleRequestOptions(showAll = false) {
+  if (showAll) return { acceptAllDevices: true, optionalServices: BLE_SERVICES };
+  return {
+    filters: [
+      ...BLE_SERVICES.map((svc) => ({ services: [svc] })),
+      ...BLE_NAME_PREFIXES.map((namePrefix) => ({ namePrefix })),
+    ],
+    optionalServices: BLE_SERVICES,
+  };
+}
+
 export class BleTransport {
-  constructor() {
+  constructor({ showAll = false } = {}) {
+    this.showAll = showAll;
     this.label = 'Bluetooth LE';
     this._data = () => {};
     this._close = () => {};
@@ -74,7 +90,7 @@ export class BleTransport {
   onClose(cb) { this._close = cb; }
 
   async connect() {
-    this.device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    this.device = await navigator.bluetooth.requestDevice(bleRequestOptions(this.showAll));
     this.device.addEventListener('gattserverdisconnected', () => this._close());
     const server = await this.device.gatt.connect();
     const services = await server.getPrimaryServices();
@@ -89,7 +105,9 @@ export class BleTransport {
         break;
       }
     }
-    if (!this.notifyChar) throw new Error('No UART-style characteristic found on this Bluetooth device. Is it an ELM327 BLE adapter?');
+    if (!this.notifyChar) {
+      throw new Error(`"${this.device.name || 'This device'}" has no ELM327-style serial service. It may be locked to its own app (e.g. OBDeleven, Carly) or not be an OBD adapter.`);
+    }
     this.label = `Bluetooth LE (${this.device.name || 'adapter'})`;
     const decoder = new TextDecoder();
     this.notifyChar.addEventListener('characteristicvaluechanged', (e) => {

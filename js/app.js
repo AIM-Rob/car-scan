@@ -101,6 +101,7 @@ function setEnabled() {
   measuring?.setEnabled(idle);
   diagnoseUi?.setEnabled(idle);
   $('baud').disabled = c;
+  $('ble-all').disabled = c;
 }
 
 /** OBD-II request on the functional (broadcast) address. */
@@ -130,7 +131,7 @@ function checkCompat() {
 async function connect() {
   const kind = $('transport').value;
   const t = kind === 'serial' ? new SerialTransport(Number($('baud').value))
-    : kind === 'ble' ? new BleTransport()
+    : kind === 'ble' ? new BleTransport({ showAll: $('ble-all').checked })
       : new SimulatorTransport();
   setStatus('Connecting…');
   try {
@@ -148,7 +149,10 @@ async function connect() {
     setStatus(`${info.version} · ${t.label} · battery ${info.voltage || '?'}${vin ? ` · VIN ${vin}` : ''}`, 'ok');
   } catch (e) {
     console.error(e);
-    setStatus(`Connection failed: ${e.message}`, 'err');
+    const hint = /Timeout waiting for reply to "ATZ"/.test(e.message)
+      ? ' The adapter connected but never answered ELM327 commands. Adapters locked to their own app (OBDeleven, Carly…) can\'t be used. For USB, also try another baud rate.'
+      : /User cancelled|chooser/i.test(e.message) && kind === 'ble' ? ' If your adapter wasn\'t in the list, tick "Show all devices" and try again.' : '';
+    setStatus(`Connection failed: ${e.message}.${hint}`, 'err');
     try { await t.disconnect(); } catch {}
     state.connected = false;
     setEnabled();
@@ -724,7 +728,15 @@ function showTab(name) {
 
 function wire() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
-  $('transport').addEventListener('change', () => { $('baud-wrap').hidden = $('transport').value !== 'serial'; });
+  const syncTransport = () => {
+    $('baud-wrap').hidden = $('transport').value !== 'serial';
+    $('ble-all-wrap').hidden = $('transport').value !== 'ble';
+    localStorage.setItem('carscan.transport', $('transport').value);
+  };
+  const savedTransport = localStorage.getItem('carscan.transport');
+  if (savedTransport && [...$('transport').options].some((o) => o.value === savedTransport)) $('transport').value = savedTransport;
+  $('transport').addEventListener('change', syncTransport);
+  syncTransport();
   $('connect-btn').addEventListener('click', () => (state.connected ? disconnect() : connect()));
   $('live-start').addEventListener('click', startPolling);
   $('preset-injector').addEventListener('click', () => { state.selected = new Set(presetFor(state.engine)); renderPidList(); buildCharts(); });
