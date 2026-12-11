@@ -1,0 +1,11 @@
+{
+  "name": "car-scan",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser OBD-II and CAN logger for diagnosing a VW Golf Mk7 (ELM327 over USB or Bluetooth LE)",
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
