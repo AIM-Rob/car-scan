@@ -11,8 +11,10 @@ export class SimulatorTransport {
     this._data = () => {};
     this._close = () => {};
     this.t0 = performance.now();
-    this.codes = [0x0303, 0x0171];
-    this.pendingCodes = [0x0303];
+    // ?sim=warm starts with a fully warm engine (handy for trying the Diagnose check).
+    this.warm = typeof location !== 'undefined' && new URLSearchParams(location.search).get('sim') === 'warm';
+    this.codes = [0x0269, 0x0303]; // cyl 3 contribution + misfire: an active injector fault
+    this.pendingCodes = [0x0269];
     this.misfire = { 0xa2: 2, 0xa3: 1, 0xa4: 37, 0xa5: 0 };
     this.monitorTimer = null;
   }
@@ -40,19 +42,19 @@ export class SimulatorTransport {
 
   _state() {
     const t = (performance.now() - this.t0) / 1000;
-    const rev = Math.max(0, Math.sin(t / 6)) ** 3; // occasional blips of throttle
+    const rev = this.warm ? 0 : Math.max(0, Math.sin(t / 15)) ** 40; // steady idle (rare blip unless warm test mode)
     const rpm = 780 + rev * 2200 + (Math.random() - 0.5) * 40 - (Math.random() < 0.08 ? 90 : 0);
     // Cylinder 3 runs lean, so the ECU adds fuel overall.
     this.misfire[0xa4] += Math.random() < 0.01 ? 1 : 0;
     return {
       t, rpm,
       load: 22 + rev * 50 + Math.random() * 2,
-      coolant: Math.min(90, 40 + t * 0.8),
+      coolant: this.warm ? 88 + Math.min(2, t / 60) : Math.min(90, 40 + t * 0.8),
       stft: 6 + Math.sin(t * 1.7) * 4 + (Math.random() - 0.5) * 3,
       ltft: 9.4,
       maf: 3.2 + rev * 18,
       lambda: 1 + Math.sin(t * 2.3) * 0.02 + (Math.random() < 0.08 ? 0.06 : 0),
-      rail: 48 + rev * 90 + Math.random() * 3,
+      rail: 280 + rev * 900 + (Math.random() - 0.5) * 6, // diesel common-rail, bar
       timing: 8 + rev * 18 + (Math.random() - 0.5) * 2,
       tps: 14 + rev * 40,
       volts: 14.1 + (Math.random() - 0.5) * 0.1,
@@ -128,6 +130,9 @@ export class SimulatorTransport {
     if (sid === 0x04) {
       this.codes = []; this.pendingCodes = [];
       for (const k of Object.keys(this.misfire)) this.misfire[k] = 0;
+      this.frozen = null;
+      // The injector is still bad, so the ECU re-detects it almost immediately.
+      setTimeout(() => { this.codes = [0x0269]; this.pendingCodes = [0x0269]; }, 1500);
       return this._send('7E8', [0x44]);
     }
     if (sid === 0x06 && pid >= 0xa1 && pid <= 0xa5) {

@@ -11,7 +11,8 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `npm start` serves on http://localhost:8080 (Web Serial/Bluetooth need https or localhost).
 - `npm test` runs the parser unit tests in `tests/` (node:test, no deps).
 - Pick **Simulator** in the Adapter dropdown to exercise the whole UI without a car.
-  The simulator fakes a 1.4 TSI with a weak cylinder 3 (P0303 + P0171, lean trims).
+  The simulator fakes a TDI with a bad injector 3 (P0269 + P0303, deviation +2.4, re-sets P0269
+  1.5 s after a clear). Open `/?sim=warm` for a warm, steady engine (skips the warm-up wait).
 - Browser E2E: Playwright is pre-installed in cloud sessions. Drive the simulator and check
   the status bar shows a VIN, `#live-rate` > 0, and `#dtc-body` contains P0303.
 
@@ -23,6 +24,12 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `js/uds.js`: **pure** UDS 0x22 helpers (parse reply/NRC, decode s16/u16/arrays, outlier check).
 - `js/measuring.js`: Per-cylinder tab (profile, per-cylinder comparison, logging, DID scanner).
 - `profiles/*.json`: measuring-value profiles. `golf-mk7-tdi.json` is derived from OBDb (CC BY-SA 4.0). Keep attribution.
+- `js/diagnose.js`: **pure** diagnosis engine: `classifyDtc` (decimal DTC ranges!), `cylinderStats`,
+  `railStats`, `checkConditions` (median/trimmed so one blip doesn't fail), `diagnose(evidence)` →
+  verdict/suspects/findings/nextSteps, `compareAfterClear`. Codes are de-duplicated before scoring.
+  Scoring: circuit/contribution code 3, misfire code 2, deviation beyond limit 3, outlier 1,
+  back-leak flag 3; suspect ≥ 3; confidence by number of independent sources (codes/deviation/back-leak).
+- `js/diagnose-ui.js`: Diagnose tab (default tab). Guided steps, report, print CSS, report history.
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.

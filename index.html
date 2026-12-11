@@ -44,7 +44,8 @@
   <div id="compat" class="banner warn" hidden></div>
 
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="live" aria-selected="true">Live data</button>
+    <button role="tab" data-tab="diagnose" aria-selected="true">Diagnose</button>
+    <button role="tab" data-tab="live" aria-selected="false">Live data</button>
     <button role="tab" data-tab="dtc">Fault codes</button>
     <button role="tab" data-tab="uds">Per-cylinder (measuring values)</button>
     <button role="tab" data-tab="misfire">Misfires (petrol)</button>
@@ -54,8 +55,36 @@
   </nav>
 
   <main>
+    <!-- DIAGNOSE -->
+    <section id="tab-diagnose" class="tab" role="tabpanel">
+      <details class="banner info about" open>
+        <summary>How the injector check works</summary>
+        One button gathers the evidence a mechanic would look at, then weighs it per cylinder:
+        fault codes and freeze frame, warm-idle conditions, each cylinder's <em>injection quantity deviation</em>
+        (how much fuel the ECU adds or removes to keep that cylinder smooth), rail pressure specified vs actual,
+        and your latest back-leak test. A cylinder flagged by two or more independent signs is a strong suspect.
+        <br><strong>Before you start:</strong> parked, handbrake on, neutral, A/C and lights off. Engine running.
+        It waits for 80 °C coolant if needed. Takes about 2 minutes once warm. Read-only unless you press <em>Clear codes</em>.
+      </details>
+      <div class="toolbar">
+        <button id="dx-run" class="primary" disabled>Run injector check</button>
+        <button id="dx-skip" hidden>Skip warm-up wait</button>
+        <label>Sample for
+          <select id="dx-seconds"><option value="20">20 s</option><option value="30" selected>30 s</option><option value="60">60 s</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="dx-rev" checked> Include 2500 rpm rev test (rail pressure)</label>
+      </div>
+      <ol id="dx-steps" class="dx-steps"></ol>
+      <div id="dx-report" class="dx-report" hidden></div>
+      <h3>Previous checks</h3>
+      <table class="data">
+        <thead><tr><th>When</th><th>Verdict</th><th>Deviation cyl 1/2/3/4</th><th></th></tr></thead>
+        <tbody id="dx-history"></tbody>
+      </table>
+    </section>
+
     <!-- LIVE DATA -->
-    <section id="tab-live" class="tab" role="tabpanel">
+    <section id="tab-live" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="live-start" class="primary" disabled>Start logging</button>
         <button id="preset-injector">Injector preset</button>
@@ -89,8 +118,9 @@
     <section id="tab-dtc" class="tab" role="tabpanel" hidden>
       <div class="toolbar">
         <button id="dtc-read" class="primary" disabled>Read all codes</button>
-        <button id="dtc-clear" class="danger" disabled>Clear codes…</button>
+        <button id="dtc-clear" class="danger" disabled>Clear codes & re-check…</button>
       </div>
+      <div id="clear-result" class="banner info" role="status" hidden></div>
       <p class="muted">Reads generic OBD-II codes from every ECU that answers on the diagnostic bus (engine = 7E8, gearbox = 7E9).
         Manufacturer codes stored only in VW-specific memory need VCDS/OBDeleven.</p>
       <table class="data">
@@ -101,6 +131,12 @@
       <p id="ff-title" class="muted">Read codes to see the engine conditions saved when the first stored fault set.</p>
       <table class="data ff">
         <tbody id="ff-body"></tbody>
+      </table>
+      <h3>Clear history</h3>
+      <p class="muted">Every clear saves a snapshot of the codes and freeze frame first, so nothing is lost.</p>
+      <table class="data">
+        <thead><tr><th>When</th><th>Codes before clearing</th><th>Result</th></tr></thead>
+        <tbody id="clear-log"></tbody>
       </table>
     </section>
 
