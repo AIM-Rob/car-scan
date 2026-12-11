@@ -12,7 +12,10 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 - `npm test` runs the parser unit tests in `tests/` (node:test, no deps).
 - Pick **Simulator** in the Adapter dropdown to exercise the whole UI without a car.
   The simulator fakes a TDI with a bad injector 3 (P0269 + P0303, deviation +2.4, re-sets P0269
-  1.5 s after a clear). Open `/?sim=warm` for a warm, steady engine (skips the warm-up wait).
+  1.5 s after a clear). Open `/?sim=warm` for a warm, steady engine (skips the warm-up wait), or
+  `/?sim=cold` for a cold engine that is OFF until the app polls RPM while asking you to start it,
+  then hunts ±160 rpm below 40 °C (cyl 3 deviation 4.6 cold → 2.4 warm; coolant rises 0.5 °C/s).
+- Owner's symptom: **unreliable high revs when cold**, so tests must not depend on waiting for warm-up.
 - Browser E2E: Playwright is pre-installed in cloud sessions. Drive the simulator and check
   the status bar shows a VIN, `#live-rate` > 0, and `#dtc-body` contains P0303.
 
@@ -29,7 +32,9 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   verdict/suspects/findings/nextSteps, `compareAfterClear`. Codes are de-duplicated before scoring.
   Scoring: circuit/contribution code 3, misfire code 2, deviation beyond limit 3, outlier 1,
   back-leak flag 3; suspect ≥ 3; confidence by number of independent sources (codes/deviation/back-leak).
-- `js/diagnose-ui.js`: Diagnose tab (default tab). Guided steps, report, print CSS, report history.
+- `js/diagnose-ui.js`: Diagnose tab (default tab). Cold start test + hot test, guided steps, reports
+  (cross-referenced via localStorage `carscan.reports`, with `mode` 'cold'|'hot'), print CSS, history.
+  Cold analysis lives in diagnose.js: `idleQuality`, `analyseColdStart` (bands <40/40–70/70+ °C), `diagnoseCold`.
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.

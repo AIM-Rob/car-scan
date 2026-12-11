@@ -2,7 +2,8 @@
 import { hex, parseResponse, decodePid } from './obd.js';
 import { parseReadDid, decodeDid, normaliseDid } from './uds.js';
 import { RailReader } from './rail.js';
-import { cylinderStats, railStats, checkConditions, diagnose } from './diagnose.js';
+import { cylinderStats, railStats, checkConditions, diagnose, idleQuality, analyseColdStart, diagnoseCold } from './diagnose.js';
+import { LineChart } from './chart.js';
 import { assessBackLeak } from './backleak.js';
 
 const REPORTS = 'carscan.reports';
@@ -16,13 +17,21 @@ export function initDiagnose(ctx) {
   let lastReport = null;
 
   // ---- step list ----
-  const STEPS = [
+  const HOT_STEPS = [
     ['codes', 'Fault codes & freeze frame'],
     ['conditions', 'Engine warm, steady idle'],
     ['cyl', 'Per-cylinder injection deviation'],
     ['rail', 'Rail pressure: specified vs actual'],
     ['backleak', 'Back-leak test result'],
   ];
+  const COLD_STEPS = [
+    ['codes', 'Fault codes & freeze frame'],
+    ['cold', 'Engine cold, sensors plausible'],
+    ['start', 'Start the engine'],
+    ['log', 'Log cold running'],
+    ['analysis', 'Analyse idle and cylinders'],
+  ];
+  let STEPS = HOT_STEPS;
   function renderSteps() {
     const ol = $('dx-steps');
     ol.innerHTML = '';
@@ -61,7 +70,7 @@ export function initDiagnose(ctx) {
     return { entries, source: 'Golf Mk7 TDI profile (OBDb)' };
   }
 
-  async function sampleCylinders(seconds, rpmOut) {
+  async function sampleCylinders(seconds, rpmOut, rpmPts = []) {
     const { entries, source } = await cylinderEntries();
     const limit = entries.find((e) => e.limit != null)?.limit ?? 1.5;
     const unit = entries[0]?.unit ?? '';
@@ -80,7 +89,7 @@ export function initDiagnose(ctx) {
       }
       if (rounds === 0 && !answered) return { available: false, source };
       const rpm = await readPid(0x0c).catch(() => null);
-      if (rpm != null) rpmOut.push(rpm);
+      if (rpm != null) { rpmOut.push(rpm); rpmPts.push([(performance.now() - t0) / 1000, rpm]); }
       rounds++;
       const left = Math.max(0, seconds - (performance.now() - t0) / 1000);
       step('cyl', 'running', `Sampling (${rounds} rounds, ${left.toFixed(0)} s left). Keep the engine idling.`);
@@ -134,20 +143,166 @@ export function initDiagnose(ctx) {
       ctx.setStatus('The guided check is built for the TDI. For a petrol engine use the Misfires tab and fuel trims.', 'err');
       return;
     }
+    if (mode() === 'cold') return runCold();
+    return runHot();
+  }
+
+  const mode = () => document.querySelector('input[name="dx-mode"]:checked')?.value ?? 'hot';
+
+  function latestReport(m, maxDays = 14) {
+    try {
+      const h = JSON.parse(localStorage.getItem(REPORTS)) ?? [];
+      return h.find((r) => (r.mode ?? 'hot') === m && Date.now() - r.when < maxDays * 864e5) ?? null;
+    } catch { return null; }
+  }
+
+  async function readCylOnce(entries) {
+    const vals = [NaN, NaN, NaN, NaN];
+    let answered = 0;
+    for (const e of entries) {
+      const did = normaliseDid(e.did);
+      try {
+        const r = parseReadDid(parseResponse(await ctx.elm().send(`22${did}`, 1500, '7E0')).messages, did, '7E8');
+        if (r?.ok) { vals[e.cyl - 1] = decodeDid(r.data, e).values[0]; answered++; }
+      } catch {}
+    }
+    return answered ? vals : null;
+  }
+
+  function begin(steps) {
     running = true; cancelled = false; skipWarmup = false;
+    STEPS = steps;
     $('dx-run').textContent = 'Cancel';
     $('dx-report').hidden = true;
     renderSteps();
     ctx.refresh();
-    const ev = { engine: 'tdi', when: Date.now() };
+  }
+
+  function end() {
+    running = false;
+    $('dx-run').textContent = 'Run check';
+    $('dx-skip').hidden = true;
+    $('dx-stop').hidden = true;
+    ctx.refresh();
+  }
+
+  async function readCodes(ev) {
+    step('codes', 'running', 'Reading…');
+    ev.dtcList = (await ctx.fetchDtcs()).filter((d) => !d.error);
+    ev.dtcs = ev.dtcList.map(({ code, type }) => ({ code, type }));
+    ev.freeze = ev.dtcList.some((d) => d.type === 'Stored') ? await ctx.fetchFreezeFrame().catch(() => null) : null;
+    step('codes', ev.dtcs.length ? 'warn' : 'done', ev.dtcs.length ? [...new Set(ev.dtcList.map((d) => d.code))].join(', ') : 'No codes');
+  }
+
+  // ---- cold start test ----
+  let stopLogging = false;
+  async function runCold() {
+    begin(COLD_STEPS);
+    const ev = { mode: 'cold', engine: 'tdi', when: Date.now() };
+    const duration = $('dx-cold-duration').value; // seconds or 'warm'
+    const maxSeconds = duration === 'warm' ? 20 * 60 : Number(duration);
+    stopLogging = false;
+    try {
+      await readCodes(ev);
+
+      // Cold check
+      check();
+      const coolant = await readPid(0x05);
+      const iat = await readPid(0x0f).catch(() => null);
+      const coldOk = coolant != null && coolant <= 45;
+      step('cold', coldOk ? 'done' : 'warn', `Coolant ${coolant?.toFixed(0) ?? '?'} °C, intake air ${iat?.toFixed(0) ?? '?'} °C${coldOk ? '' : '. Not a true cold start (best after sitting 6+ hours), continuing anyway.'}`);
+
+      // Start
+      const log = { samples: [], crankT: null, startT: null };
+      const t0 = performance.now();
+      const now = () => (performance.now() - t0) / 1000;
+      log.samples.push({ t: 0, rpm: await readPid(0x0c), coolant, iat });
+      if (log.samples[0].rpm > 300) {
+        step('start', 'warn', 'Engine was already running, so the start itself was not captured.');
+      } else {
+        step('start', 'action', 'Start the engine now. Keep your foot OFF the accelerator.');
+        const waitEnd = performance.now() + 90e3;
+        while (performance.now() < waitEnd) {
+          check();
+          const rpm = await readPid(0x0c).catch(() => null);
+          const t = now();
+          log.samples.push({ t, rpm });
+          if (rpm > 0 && log.crankT == null) log.crankT = t;
+          if (rpm > 600) { log.startT = t; break; }
+        }
+        if (log.startT == null) throw new Error('The engine did not start within 90 s.');
+        step('start', 'done', `Caught after ${log.crankT != null ? (log.startT - log.crankT).toFixed(1) : '?'} s of cranking`);
+      }
+
+      // Log
+      const { entries, source } = await cylinderEntries();
+      const limit = entries.find((e) => e.limit != null)?.limit ?? 1.5;
+      const unit = entries[0]?.unit ?? '';
+      let cylAvailable = null;
+      const reader = new RailReader();
+      const live = $('dx-live');
+      live.hidden = false;
+      live.innerHTML = '';
+      const rpmChart = new LineChart(live, { title: 'Engine RPM', unit: 'rpm', windowSec: 120, min: 0, format: (v) => v.toFixed(0) });
+      const devChart = new LineChart(live, { title: 'Injection deviation: highest vs lowest cylinder', unit, windowSec: 120, series: ['Highest', 'Lowest'], format: (v) => v.toFixed(2) });
+      $('dx-stop').hidden = false;
+      let i = 0;
+      let lastCoolant = coolant;
+      const logStart = now();
+      while (!stopLogging && now() - logStart < maxSeconds) {
+        check();
+        const t = now();
+        const smp = { t, rpm: await readPid(0x0c).catch(() => null) };
+        if (i % 5 === 0) { smp.coolant = await readPid(0x05).catch(() => null); smp.iat = await readPid(0x0f).catch(() => null); if (smp.coolant != null) lastCoolant = smp.coolant; }
+        if (cylAvailable !== false) {
+          const v = await readCylOnce(entries);
+          if (cylAvailable == null) cylAvailable = !!v;
+          if (v) { smp.dev = v; const f = v.filter(Number.isFinite); if (f.length) { devChart.push(t, Math.max(...f), 0); devChart.push(t, Math.min(...f), 1); } }
+        }
+        if (i % 3 === 0) {
+          const r = await reader.read(ctx.elm(), ctx.supported()).catch(() => null);
+          if (r?.commanded != null) smp.railSpec = r.commanded;
+          if (r?.actual != null) smp.railAct = r.actual;
+        }
+        log.samples.push(smp);
+        if (smp.rpm != null) rpmChart.push(t, smp.rpm);
+        LineChart.redrawAll();
+        const left = duration === 'warm' ? `until 80 °C (now ${lastCoolant?.toFixed(0) ?? '?'} °C)` : `${Math.max(0, maxSeconds - (t - logStart)).toFixed(0)} s left`;
+        step('log', 'action', `Logging: ${smp.rpm?.toFixed(0) ?? '?'} rpm, ${lastCoolant?.toFixed(0) ?? '?'} °C · ${left}. Hands and feet off.`);
+        if (duration === 'warm' && lastCoolant >= 80) break;
+        i++;
+      }
+      step('log', 'done', `${log.samples.length} samples over ${(now() - logStart).toFixed(0)} s, ${coolant?.toFixed(0)} → ${lastCoolant?.toFixed(0)} °C${cylAvailable === false ? ` (per-cylinder DIDs not answered by this ECU; from ${source})` : ''}`);
+
+      // Analyse
+      step('analysis', 'running', 'Analysing…');
+      ev.log = log;
+      ev.analysis = analyseColdStart(log);
+      ev.cylUnit = unit;
+      ev.cylLimit = limit;
+      ev.cylSource = cylAvailable ? source : null;
+      const hot = latestReport('hot');
+      ev.result = diagnoseCold(ev.analysis, { dtcs: ev.dtcs, limit, unit, hot });
+      if (hot) ev.comparedWith = hot.when;
+      step('analysis', 'done', ev.result.headline);
+      lastReport = ev;
+      saveReport(ev);
+      renderReport(ev);
+    } catch (e) {
+      ctx.setStatus(e.message, 'err');
+      for (const [id] of STEPS) if (['running', 'action'].includes($(`dx-step-${id}`)?.className)) step(id, 'skipped', e.message);
+    } finally {
+      end();
+    }
+  }
+
+  async function runHot() {
+    begin(HOT_STEPS);
+    const ev = { mode: 'hot', engine: 'tdi', when: Date.now() };
     const seconds = Number($('dx-seconds').value) || 30;
     try {
       // 1. codes
-      step('codes', 'running', 'Reading…');
-      ev.dtcList = (await ctx.fetchDtcs()).filter((d) => !d.error);
-      ev.dtcs = ev.dtcList.map(({ code, type }) => ({ code, type }));
-      ev.freeze = ev.dtcList.some((d) => d.type === 'Stored') ? await ctx.fetchFreezeFrame().catch(() => null) : null;
-      step('codes', ev.dtcs.length ? 'warn' : 'done', ev.dtcs.length ? [...new Set(ev.dtcList.map((d) => d.code))].join(', ') : 'No codes');
+      await readCodes(ev);
 
       // 2. conditions (wait for warm-up unless skipped)
       check();
@@ -166,7 +321,9 @@ export function initDiagnose(ctx) {
 
       // 3. per-cylinder
       step('cyl', 'running', 'Starting…');
-      ev.cyl = await sampleCylinders(seconds, rpm);
+      const rpmPts = [];
+      ev.cyl = await sampleCylinders(seconds, rpm, rpmPts);
+      ev.idle = idleQuality(rpmPts);
       ev.conditions = checkConditions({ coolant, rpm });
       step('conditions', ev.conditions.ok ? 'done' : 'warn', ev.conditions.ok ? `${coolant?.toFixed(0)} °C, steady idle` : ev.conditions.issues.join(' '));
       if (ev.cyl.available) {
@@ -189,6 +346,18 @@ export function initDiagnose(ctx) {
 
       // verdict
       ev.result = diagnose(ev);
+      const cold = latestReport('cold');
+      if (cold && ev.cyl?.available) {
+        for (const sus of cold.result.suspects) {
+          const s = ev.cyl.stats[sus.cylinder - 1];
+          if (s && Math.abs(s.mean) <= ev.cyl.limit) {
+            ev.result.findings.unshift({ level: 'warning', text: `The cold start test (${new Date(cold.when).toLocaleDateString()}) flagged cylinder ${sus.cylinder}, but it's normal hot (${s.mean.toFixed(2)} ${ev.cyl.unit}). A cold-only fault: check glow plug ${sus.cylinder}, then injector ${sus.cylinder} (sticking/dribbling cold).` });
+          } else if (s) {
+            ev.result.findings.unshift({ level: 'critical', text: `Cylinder ${sus.cylinder} was also flagged in the cold start test (${new Date(cold.when).toLocaleDateString()}): bad both cold and hot.` });
+          }
+        }
+        ev.comparedWith = cold.when;
+      }
       lastReport = ev;
       saveReport(ev);
       renderReport(ev);
@@ -196,10 +365,7 @@ export function initDiagnose(ctx) {
       ctx.setStatus(e.message, 'err');
       for (const [id] of STEPS) if ($(`dx-step-${id}`)?.className === 'running' || $(`dx-step-${id}`)?.className === 'action') step(id, 'skipped', e.message);
     } finally {
-      running = false;
-      $('dx-run').textContent = 'Run injector check';
-      $('dx-skip').hidden = true;
-      ctx.refresh();
+      end();
     }
   }
 
@@ -207,6 +373,7 @@ export function initDiagnose(ctx) {
   function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
 
   function renderReport(ev) {
+    if (ev.mode === 'cold') return renderColdReport(ev);
     const r = ev.result;
     const box = $('dx-report');
     box.hidden = false;
@@ -219,7 +386,7 @@ export function initDiagnose(ctx) {
     if (ev.cyl?.available) {
       box.append(el('h3', `Per-cylinder injection deviation (${ev.cyl.unit})`));
       const t = el('table', null, 'data dx-cyl');
-      t.innerHTML = '<thead><tr><th>Cylinder</th><th>Average</th><th>Min</th><th>Max</th><th>Evidence</th></tr></thead>';
+      t.innerHTML = '<thead><tr><th>Cylinder</th><th class="num">Average</th><th class="num">Min</th><th class="num">Max</th><th>Evidence</th></tr></thead>';
       const tb = el('tbody');
       ev.cyl.stats.forEach((s, i) => {
         const sus = r.suspects.find((x) => x.cylinder === i + 1);
@@ -263,6 +430,93 @@ export function initDiagnose(ctx) {
     }
     if (ev.rail) box.append(el('p', `Rail pressure: worst gap ${ev.rail.worstSag.toFixed(0)} bar, average gap ${ev.rail.meanGap.toFixed(0)} bar, peak specified ${ev.rail.peakCommanded.toFixed(0)} bar (${ev.rail.n} samples).`, 'muted'));
 
+    appendActions(box, ev);
+    renderHistory();
+  }
+
+  function renderColdReport(ev) {
+    const r = ev.result;
+    const a = ev.analysis;
+    const box = $('dx-report');
+    box.hidden = false;
+    box.innerHTML = '';
+    const head = el('div', null, `dx-verdict ${r.level}`);
+    head.append(el('div', 'Cold start verdict', 'dx-kicker'), el('div', r.headline, 'dx-headline'));
+    head.append(el('div', `Car Scan cold start test · ${new Date(ev.when).toLocaleString()} · 1.6 TDI${ev.comparedWith ? ` · compared with hot test of ${new Date(ev.comparedWith).toLocaleDateString()}` : ''}`, 'muted'));
+    box.append(head);
+
+    // Charts of the whole log
+    const charts = el('div', null, 'charts dx-charts');
+    box.append(charts);
+    const s = ev.log.samples;
+    const dur = Math.max(1, s[s.length - 1].t);
+    const common = { windowSec: dur, keepAll: true, labels: ['0 s', `${dur.toFixed(0)} s`] };
+    const rc = new LineChart(charts, { ...common, title: 'Engine RPM from start', unit: 'rpm', min: 0, format: (v) => v.toFixed(0) });
+    rc.series[0].points = s.filter((x) => Number.isFinite(x.rpm)).map((x) => [x.t, x.rpm]);
+    const cc = new LineChart(charts, { ...common, title: 'Coolant temperature', unit: '°C', format: (v) => v.toFixed(0) });
+    cc.series[0].points = s.filter((x) => Number.isFinite(x.coolant)).map((x) => [x.t, x.coolant]);
+    for (const c of [rc, cc]) c.valueEl.textContent = '';
+    LineChart.redrawAll();
+
+    box.append(el('h3', 'Start and idle quality'));
+    const facts = [];
+    if (a.crankSeconds != null) facts.push(`Cranking ${a.crankSeconds.toFixed(1)} s`);
+    if (a.flare != null) facts.push(`start flare ${a.flare.toFixed(0)} rpm`);
+    facts.push(`coolant ${a.coolantStart?.toFixed(0) ?? '?'} → ${a.coolantEnd?.toFixed(0) ?? '?'} °C, intake air ${a.iatStart?.toFixed(0) ?? '?'} °C`);
+    box.append(el('p', facts.join(' · '), 'muted'));
+    const t = el('table', null, 'data');
+    t.innerHTML = '<thead><tr><th>Phase</th><th class="num">Idle (median)</th><th class="num">Range p5–p95</th><th class="num">Surging ±</th><th class="num">Surges/min</th><th class="num">Logged</th></tr></thead>';
+    const tb = el('tbody');
+    const label = { cold: 'Cold (< 40 °C)', warming: 'Warming (40–70 °C)', warm: 'Warm (70 °C +)' };
+    for (const b of a.bands) {
+      const tr = el('tr', null, b.idle && (b.idle.huntSd > 35 || b.idle.swing > 200) ? 'suspect' : '');
+      const q = b.idle;
+      [label[b.name], q ? `${q.median.toFixed(0)} rpm` : '–', q ? `${q.p5.toFixed(0)}–${q.p95.toFixed(0)}` : '–', q ? `${q.huntSd.toFixed(0)} rpm` : '–', q ? q.huntsPerMin.toFixed(1) : '–', `${b.seconds.toFixed(0)} s`]
+        .forEach((c, j) => tr.append(el('td', c, j ? 'num' : '')));
+      tb.append(tr);
+    }
+    t.append(tb);
+    box.append(t);
+    t.classList.add('dx-cyl');
+
+    if (a.bands.some((b) => b.cyl)) {
+      box.append(el('h3', `Per-cylinder injection deviation by phase (${ev.cylUnit})`));
+      const ct = el('table', null, 'data dx-cyl');
+      ct.innerHTML = '<thead><tr><th>Phase</th><th class="num">Cyl 1</th><th class="num">Cyl 2</th><th class="num">Cyl 3</th><th class="num">Cyl 4</th></tr></thead>';
+      const cb = el('tbody');
+      for (const b of a.bands) {
+        if (!b.cyl) continue;
+        const tr = el('tr');
+        tr.append(el('td', label[b.name]));
+        b.cyl.forEach((c, i) => {
+          const sus = r.suspects.some((x) => x.cylinder === i + 1);
+          tr.append(el('td', c ? c.mean.toFixed(2) : '–', `num${sus ? ' dx-hot' : ''}`));
+        });
+        cb.append(tr);
+      }
+      ct.append(cb);
+      box.append(ct, el('p', `Values usually run higher when cold; the check looks for the cylinder that differs from the others. Source: ${ev.cylSource ?? 'n/a'}.`, 'muted'));
+    } else {
+      box.append(el('p', 'Per-cylinder deviation was not available from this ECU during the test.', 'muted'));
+    }
+
+    box.append(el('h3', 'Findings'));
+    const ul = el('ul', null, 'notes');
+    for (const f of r.findings) ul.append(el('li', f.text, f.level === 'info' ? '' : f.level));
+    box.append(ul);
+    if (r.nextSteps.length) {
+      box.append(el('h3', 'What to do next'));
+      const ol = el('ol', null, 'dx-next');
+      for (const st of r.nextSteps) ol.append(el('li', st));
+      box.append(ol);
+    }
+    box.append(el('h3', 'Fault codes at the time of the test'));
+    box.append(el('p', ev.dtcList.length ? ev.dtcList.map((d) => `${d.code} (${d.type.toLowerCase()}) ${d.desc}`).join(' · ') : 'None.'));
+    appendActions(box, ev);
+    renderHistory();
+  }
+
+  function appendActions(box, ev) {
     const actions = el('div', null, 'toolbar dx-actions');
     const print = el('button', 'Print / save as PDF');
     print.addEventListener('click', () => window.print());
@@ -270,7 +524,7 @@ export function initDiagnose(ctx) {
     json.addEventListener('click', () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(ev, null, 2)], { type: 'application/json' }));
-      a.download = `injector-check-${new Date(ev.when).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+      a.download = `${ev.mode ?? 'hot'}-check-${new Date(ev.when).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
       a.click();
     });
     actions.append(print, json);
@@ -290,7 +544,6 @@ export function initDiagnose(ctx) {
       actions.append(clr);
     }
     box.append(actions);
-    renderHistory();
   }
 
   function saveReport(ev) {
@@ -308,8 +561,10 @@ export function initDiagnose(ctx) {
     if (!h.length) { body.innerHTML = '<tr><td colspan="4" class="muted">No checks run yet.</td></tr>'; return; }
     h.forEach((ev, idx) => {
       const tr = el('tr');
-      const means = ev.cyl?.available ? ev.cyl.stats.map((s) => (s ? s.mean.toFixed(2) : '–')).join(' / ') : '–';
-      [new Date(ev.when).toLocaleString(), ev.result.headline, means].forEach((c) => tr.append(el('td', c)));
+      const coldCyl = ev.analysis?.bands?.find((b) => b.cyl)?.cyl;
+      const means = ev.cyl?.available ? ev.cyl.stats.map((s) => (s ? s.mean.toFixed(2) : '–')).join(' / ')
+        : coldCyl ? `${coldCyl.map((c) => (c ? c.mean.toFixed(2) : '–')).join(' / ')} (cold)` : '–';
+      [new Date(ev.when).toLocaleString(), (ev.mode ?? 'hot') === 'cold' ? 'Cold start' : 'Hot', ev.result.headline, means].forEach((c) => tr.append(el('td', c)));
       const td = el('td');
       const view = el('button', 'View');
       view.addEventListener('click', () => { lastReport = ev; renderReport(ev); $('dx-report').scrollIntoView({ behavior: 'smooth' }); });
@@ -323,6 +578,15 @@ export function initDiagnose(ctx) {
 
   $('dx-run').addEventListener('click', run);
   $('dx-skip').addEventListener('click', () => { skipWarmup = true; });
+  $('dx-stop').addEventListener('click', () => { stopLogging = true; });
+  const syncMode = () => {
+    const cold = mode() === 'cold';
+    document.querySelectorAll('.dx-hot-opt').forEach((e) => { e.hidden = cold; });
+    document.querySelectorAll('.dx-cold-opt').forEach((e) => { e.hidden = !cold; });
+    if (!running) { STEPS = cold ? COLD_STEPS : HOT_STEPS; renderSteps(); }
+  };
+  document.querySelectorAll('input[name="dx-mode"]').forEach((r) => r.addEventListener('change', syncMode));
+  syncMode();
   renderSteps();
   renderHistory();
 

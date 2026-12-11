@@ -94,3 +94,13 @@ test('a code stored and pending is counted once', () => {
   assert.equal(r.suspects[0].reasons.length, 1);
   assert.equal(r.suspects[0].score, 3);
 });
+
+test('warm hunting is a finding, not just a condition', () => {
+  const r = diagnose({
+    dtcs: [], conditions: { ok: false, issues: ['Idle not steady (±120 rpm). Switch off A/C, lights and fans, and don\'t touch the throttle.'] },
+    idle: { median: 900, p5: 750, p95: 1060, swing: 310, huntSd: 90, huntsPerMin: 20 },
+    cyl: { stats: [0.1, -0.2, 0.15, -0.05].map((m) => ({ mean: m, sd: 0.05 })), unit: '', limit: 1.5 },
+  });
+  assert.ok(r.findings.some((f) => /Idle hunts while warm/.test(f.text)));
+  assert.ok(!r.findings.some((f) => /Test conditions: Idle not steady/.test(f.text)));
+});

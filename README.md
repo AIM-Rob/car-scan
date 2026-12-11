@@ -3,11 +3,16 @@
 A browser app for chasing a suspected **injector fault**. Plug an ELM327-compatible adapter into the
 OBD port, open the page in Chrome or Edge, and you get:
 
-- **Diagnose** (start here): one button runs a guided injector check. It reads codes and freeze
+- **Diagnose** (start here): two guided tests.
+  - **Cold start test**, from a cold engine: checks the coolant sensor against air temperature, times
+    the crank, then logs revs, per-cylinder deviation and rail pressure while it warms. Measures cold
+    **idle hunting** and high idle, and spots a cylinder that misbehaves only when cold.
+  - **Hot test**, at warm idle: one button runs a guided injector check. It reads codes and freeze
   frame, waits for a warm steady idle, samples each cylinder's injection quantity deviation and the
   rail pressure, folds in your latest back-leak test, and gives a verdict per cylinder ("Injector 3 is
   the likely suspect…") with next steps. Printable report, history of past checks, and
   **Clear codes & re-check**, which shows whether a fault comes straight back (still active).
+  Cold and hot reports cross-reference each other.
 
 - **Live data** logging with charts and CSV export, plus **Open CSV** to review any exported log later
   (no car needed). Diesel mode adds a **rail pressure specified vs actual** chart. One-click *Injector preset*: RPM, load,

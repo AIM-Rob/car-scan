@@ -2,6 +2,8 @@
 
 - [x] Guided Diagnose tab + diagnosis engine (codes, deviation, rail, back-leak → per-cylinder verdict).
 - [x] Clear & re-check with snapshot + clear history.
+- [x] Cold start test (owner's cold hunting symptom) + hot test, cross-referenced.
+- [ ] VW fault memory via UDS 0x19 on the engine ECU (manufacturer codes + status), clear via 0x14.
 
 - [x] Engine confirmed: 2014 1.6 TDI. Diesel preset + engine selector added.
 - [x] Per-cylinder measuring values (UDS 0x22) with OBDb candidate DIDs + DID scanner.
