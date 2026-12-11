@@ -295,3 +295,36 @@ export function assessInjector({ misfires = {}, stft, ltft, dtcs = [] }) {
   if (injCodes.length) notes.push({ level: 'critical', text: `Injector-specific fault codes stored: ${injCodes.join(', ')}. Check the injector connector and wiring for that cylinder before replacing parts.` });
   return notes;
 }
+
+// ---------- Rail pressure (PID 6D) ----------
+
+/**
+ * PID 6D "Fuel pressure control system" (SAE J1979): A = support bits,
+ * B-C commanded rail pressure A, D-E actual rail pressure A (both 10 kPa/bit), F rail temp A.
+ * Returns { commanded, actual } in bar (null where the support bit is clear).
+ */
+export function decodeRail6D(payload) {
+  const [sup, b, c, d, e] = payload;
+  return {
+    commanded: sup & 0x01 ? ((b << 8) | c) / 10 : null,
+    actual: sup & 0x02 ? ((d << 8) | e) / 10 : null,
+  };
+}
+
+// ---------- Freeze frame (mode 02) ----------
+
+/** PIDs worth reading from a freeze frame on a diesel or petrol. */
+export const FREEZE_PIDS = [0x04, 0x05, 0x0c, 0x0d, 0x0b, 0x10, 0x23, 0x0f, 0x11, 0x42, 0x1f, 0x03, 0x06, 0x07];
+
+/** Find "42 PID FRAME data..." and decode it with the mode 01 definition. */
+export function decodeFreezeFrame(pid, messages, frame = 0) {
+  for (const m of messages) {
+    if (m.data[0] === 0x42 && m.data[1] === pid && m.data[2] === frame) {
+      const payload = m.data.slice(3);
+      if (pid === 0x02) return { ecu: m.ecu, dtc: payload[0] || payload[1] ? decodeDtc(payload[0], payload[1]) : null };
+      const def = PIDS[pid];
+      return { ecu: m.ecu, value: def ? def.decode(payload) : payload[0], raw: payload };
+    }
+  }
+  return null;
+}

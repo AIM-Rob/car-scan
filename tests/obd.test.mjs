@@ -64,3 +64,18 @@ test('assessment flags a single bad cylinder and lean trims', () => {
   assert.ok(notes.some((n) => /lean/.test(n.text)));
   assert.ok(notes.some((n) => /P0203/.test(n.text)));
 });
+
+test('PID 6D commanded vs actual rail pressure', async () => {
+  const { decodeRail6D } = await import('../js/obd.js');
+  // supports A commanded + actual; 300.0 bar commanded (3000 ×10 kPa), 295.5 bar actual
+  assert.deepEqual(decodeRail6D([0x03, 0x0b, 0xb8, 0x0b, 0x8b, 0x50]), { commanded: 300, actual: 295.5 });
+  assert.deepEqual(decodeRail6D([0x02, 0, 0, 0x0b, 0x8b, 0]), { commanded: null, actual: 295.5 });
+});
+
+test('freeze frame decode', async () => {
+  const { decodeFreezeFrame } = await import('../js/obd.js');
+  const { messages } = parseResponse('7E8 05 42 02 00 03 03 AA AA\r7E8 05 42 0C 00 0C 30 AA AA\r');
+  assert.equal(decodeFreezeFrame(0x02, messages).dtc, 'P0303');
+  assert.equal(decodeFreezeFrame(0x0c, messages).value, 780);
+  assert.equal(decodeFreezeFrame(0x05, messages), null);
+});

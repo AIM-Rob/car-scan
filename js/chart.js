@@ -1,4 +1,4 @@
-// Small single-series time chart on canvas with a crosshair shared across all charts.
+// Small time chart on canvas (1–2 series) with a crosshair shared across all charts.
 
 const charts = new Set();
 let hoverT = null;
@@ -7,16 +7,40 @@ function css(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+const SERIES_VARS = ['--series-1', '--series-2'];
+
 export class LineChart {
-  constructor(container, { title, unit, format = (v) => v.toFixed(1), min, max, zero = false, windowSec = 60 }) {
-    Object.assign(this, { title, unit, format, min, max, zero, windowSec });
-    this.points = [];
+  /**
+   * @param container element to append to
+   * @param opts.series names of series (1 or 2). With 2 a legend is shown.
+   * @param opts.windowSec visible time span; points older than this are dropped
+   * @param opts.labels [left, right] x-axis labels (default: −Ns / now)
+   * @param opts.keepAll keep every point (review mode) instead of trimming to the window
+   */
+  constructor(container, {
+    title, unit, format = (v) => v.toFixed(1), min, max, zero = false, windowSec = 60,
+    series = [''], labels = null, keepAll = false,
+  }) {
+    Object.assign(this, { title, unit, format, min, max, zero, windowSec, labels, keepAll });
+    this.series = series.map((name, i) => ({ name, color: SERIES_VARS[i] ?? SERIES_VARS[0], points: [] }));
     this.el = document.createElement('figure');
     this.el.className = 'chart';
     this.el.innerHTML = `
       <figcaption><span class="chart-title"></span><span class="chart-value">–</span></figcaption>
+      <div class="chart-legend" hidden></div>
       <div class="chart-plot"><canvas></canvas><div class="chart-tip" hidden></div></div>`;
     this.el.querySelector('.chart-title').textContent = `${title}${unit ? ` (${unit})` : ''}`;
+    if (this.series.length > 1) {
+      const legend = this.el.querySelector('.chart-legend');
+      legend.hidden = false;
+      for (const s of this.series) {
+        const item = document.createElement('span');
+        item.innerHTML = '<i></i>';
+        item.querySelector('i').style.background = `var(${s.color})`;
+        item.append(s.name);
+        legend.appendChild(item);
+      }
+    }
     this.valueEl = this.el.querySelector('.chart-value');
     this.canvas = this.el.querySelector('canvas');
     this.tip = this.el.querySelector('.chart-tip');
@@ -30,26 +54,44 @@ export class LineChart {
 
   static redrawAll() { for (const c of charts) c.draw(); }
 
+  /** Back-compat: single-series charts read/write points directly. */
+  get points() { return this.series[0].points; }
+
   destroy() { this.ro.disconnect(); charts.delete(this); this.el.remove(); }
 
-  push(t, v) {
-    this.points.push([t, v]);
-    const cutoff = t - this.windowSec;
-    while (this.points.length && this.points[0][0] < cutoff) this.points.shift();
-    this.valueEl.textContent = `${this.format(v)}${this.unit ? ` ${this.unit}` : ''}`;
+  push(t, v, i = 0) {
+    const s = this.series[i];
+    if (!s || !Number.isFinite(v)) return;
+    s.points.push([t, v]);
+    if (!this.keepAll) {
+      const cutoff = t - this.windowSec;
+      while (s.points.length && s.points[0][0] < cutoff) s.points.shift();
+    }
+    const u = this.unit ? ` ${this.unit}` : '';
+    this.valueEl.textContent = this.series
+      .map((x) => (x.points.length ? this.format(x.points[x.points.length - 1][1]) : '–'))
+      .join(' / ') + u;
   }
 
-  clear() { this.points = []; this.valueEl.textContent = '–'; this.draw(); }
+  clear() { for (const s of this.series) s.points = []; this.valueEl.textContent = '–'; this.draw(); }
+
+  _tMax() {
+    let t = -Infinity;
+    for (const s of this.series) if (s.points.length) t = Math.max(t, s.points[s.points.length - 1][0]);
+    return Number.isFinite(t) ? t : this.windowSec;
+  }
 
   _layout() {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const pad = { l: 44, r: 8, t: 6, b: 18 };
-    const tMax = this.points.length ? this.points[this.points.length - 1][0] : this.windowSec;
+    const tMax = this.keepAll ? this.windowSec : this._tMax();
     const tMin = tMax - this.windowSec;
     let lo = this.min ?? Infinity;
     let hi = this.max ?? -Infinity;
-    for (const [, v] of this.points) { if (this.min == null) lo = Math.min(lo, v); if (this.max == null) hi = Math.max(hi, v); }
+    for (const s of this.series) {
+      for (const [, v] of s.points) { if (this.min == null) lo = Math.min(lo, v); if (this.max == null) hi = Math.max(hi, v); }
+    }
     if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
     if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
     const span = hi - lo;
@@ -64,8 +106,15 @@ export class LineChart {
     const r = this.canvas.getBoundingClientRect();
     const L = this._layout();
     const frac = (e.clientX - r.left - L.pad.l) / (L.w - L.pad.l - L.pad.r);
-    hoverT = L.tMin + Math.max(0, Math.min(1, frac)) * this.windowSec;
+    hoverT = { t: L.tMin + Math.max(0, Math.min(1, frac)) * this.windowSec, frac: Math.max(0, Math.min(1, frac)), keepAll: this.keepAll };
     LineChart.redrawAll();
+  }
+
+  _nearest(points, t) {
+    // points are time-ordered: binary search
+    let lo = 0; let hi = points.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (points[mid][0] < t) lo = mid; else hi = mid; }
+    return Math.abs(points[lo][0] - t) <= Math.abs(points[hi][0] - t) ? points[lo] : points[hi];
   }
 
   draw() {
@@ -73,7 +122,9 @@ export class LineChart {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
-    if (this.canvas.width !== Math.round(w * dpr)) { this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr); }
+    if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
+      this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
+    }
     const ctx = this.canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -100,38 +151,50 @@ export class LineChart {
       ctx.beginPath(); ctx.moveTo(L.pad.l, L.y(0)); ctx.lineTo(w - L.pad.r, L.y(0)); ctx.stroke();
       ctx.setLineDash([]);
     }
+    const [left, right] = this.labels ?? [`−${this.windowSec}s`, 'now'];
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(`−${this.windowSec}s`, L.pad.l, h - 4);
+    ctx.fillText(left, L.pad.l, h - 4);
     ctx.textAlign = 'right';
-    ctx.fillText('now', w - L.pad.r, h - 4);
+    ctx.fillText(right, w - L.pad.r, h - 4);
 
-    // Series
-    if (this.points.length > 1) {
-      ctx.strokeStyle = css('--series-1');
+    // Series (decimated to ~2 points per pixel for long files)
+    for (const s of this.series) {
+      if (s.points.length < 2) continue;
+      const step = Math.max(1, Math.floor(s.points.length / (w * 2)));
+      ctx.strokeStyle = css(s.color);
       ctx.lineWidth = 2;
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      this.points.forEach(([t, v], i) => (i ? ctx.lineTo(L.x(t), L.y(v)) : ctx.moveTo(L.x(t), L.y(v))));
+      for (let i = 0; i < s.points.length; i += step) {
+        const [t, v] = s.points[i];
+        if (i === 0) ctx.moveTo(L.x(t), L.y(v)); else ctx.lineTo(L.x(t), L.y(v));
+      }
       ctx.stroke();
     }
 
-    // Crosshair + tooltip
-    if (hoverT != null && this.points.length) {
-      let best = this.points[0];
-      for (const p of this.points) if (Math.abs(p[0] - hoverT) < Math.abs(best[0] - hoverT)) best = p;
-      const px = L.x(best[0]);
-      const py = L.y(best[1]);
+    // Crosshair + tooltip. Live charts share absolute time; review charts share the fraction across.
+    const any = this.series.some((s) => s.points.length);
+    if (hoverT != null && any && hoverT.keepAll === this.keepAll) {
+      const t = this.keepAll ? L.tMin + hoverT.frac * this.windowSec : hoverT.t;
+      const px = L.x(t);
       ctx.strokeStyle = muted;
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(px, L.pad.t); ctx.lineTo(px, h - L.pad.b); ctx.stroke();
-      ctx.fillStyle = css('--series-1');
-      ctx.strokeStyle = css('--surface-1');
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const parts = [];
+      for (const s of this.series) {
+        if (!s.points.length) continue;
+        const [pt, pv] = this._nearest(s.points, t);
+        ctx.fillStyle = css(s.color);
+        ctx.strokeStyle = css('--surface-1');
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(L.x(pt), L.y(pv), 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        parts.push(`${s.name ? `${s.name} ` : ''}${this.format(pv)}`);
+      }
+      const when = this.keepAll ? `${t.toFixed(1)}s` : `${(t - L.tMax).toFixed(1)}s`;
       this.tip.hidden = false;
-      this.tip.textContent = `${this.format(best[1])} ${this.unit} · ${(best[0] - L.tMax).toFixed(1)}s`;
-      this.tip.style.left = `${Math.min(px + 8, w - 120)}px`;
+      this.tip.textContent = `${parts.join(' · ')} ${this.unit} · ${when}`;
+      this.tip.style.left = `${Math.max(0, Math.min(px + 8, w - this.tip.offsetWidth - 2))}px`;
       this.tip.style.top = '4px';
     } else {
       this.tip.hidden = true;

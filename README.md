@@ -3,18 +3,24 @@
 A browser app for chasing a suspected **injector fault**. Plug an ELM327-compatible adapter into the
 OBD port, open the page in Chrome or Edge, and you get:
 
-- **Live data** logging with charts and CSV export. One-click *Injector preset*: RPM, load,
+- **Live data** logging with charts and CSV export, plus **Open CSV** to review any exported log later
+  (no car needed). Diesel mode adds a **rail pressure specified vs actual** chart. One-click *Injector preset*: RPM, load,
   fuel trims, lambda, MAF, rail pressure, timing. Batched requests give ~6× faster sampling.
 - **Fault codes**: stored, pending and permanent, from every responding ECU, with descriptions for
-  injector/misfire/fuelling codes. Clear with confirmation.
+  injector/misfire/fuelling codes, plus the **freeze frame** (engine conditions when the fault set).
+  Clear with confirmation.
 - **Per-cylinder (measuring values)**: reads VW engine-ECU data over UDS. Includes a ready-made
   **Golf Mk7 TDI profile** (injection quantity deviation per cylinder, from the open OBDb database),
   a side-by-side cylinder comparison that flags outliers, CSV logging, and a DID scanner/change finder.
+  Also a **back-leak test helper**: type in each injector's return volume and it flags the odd one out.
 - **Misfires (petrol)**: per-cylinder misfire counters from the ECU's own monitor (mode 06),
   a plain-language assessment, and a guided coil-swap test procedure.
 - **CAN monitor**: raw frame capture (`ATMA`) with per-ID rates, changed-byte highlighting and CSV export.
 - **Terminal** for raw AT / OBD / UDS commands, and a **traffic log** of every frame sent/received.
 - **Simulator**: try everything without a car.
+
+**Installable & offline:** in Chrome/Edge use *Install app* (or the browser's install menu). Once loaded it
+works without signal. On Android it lays out for the phone screen.
 
 ## Quick start
 ```bash

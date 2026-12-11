@@ -64,3 +64,12 @@ test('bundled Golf Mk7 TDI profile is valid', async () => {
   }
   assert.deepEqual([...cyl].sort(), [1, 2, 3, 4]);
 });
+
+test('back-leak assessment', async () => {
+  const { assessBackLeak } = await import('../js/backleak.js');
+  assert.deepEqual(assessBackLeak([4, 4.5, 14, 4.2]).flagged, [3]);
+  assert.equal(assessBackLeak([4, 4.5, 14, 4.2]).level, 'critical');
+  assert.equal(assessBackLeak([4, 4.5, 5, 4.2]).level, 'good');
+  assert.equal(assessBackLeak([0.2, 0.3, 0.7, 0.2]).level, 'good'); // 2× but < 1 ml difference
+  assert.equal(assessBackLeak([4, NaN, 5, 4]).level, 'none');
+});

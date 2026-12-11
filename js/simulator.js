@@ -59,8 +59,7 @@ export class SimulatorTransport {
     };
   }
 
-  _encodePid(pid) {
-    const s = this._state();
+  _encodePid(pid, s = this._state()) {
     const u16 = (v) => { const n = Math.max(0, Math.min(65535, Math.round(v))); return [n >> 8, n & 0xff]; };
     const u8 = (v) => [Math.max(0, Math.min(255, Math.round(v)))];
     const trimB = (pct) => u8(pct * 128 / 100 + 128);
@@ -137,6 +136,14 @@ export class SimulatorTransport {
       return this._send('7E8', [0x46, pid, 0x0b, 0x24, ewma >> 8, ewma & 0xff, 0, 0, 0xff, 0xff,
         pid, 0x0c, 0x24, v >> 8, v & 0xff, 0, 0, 0xff, 0xff]);
     }
+    if (sid === 0x02 && b.length === 3) {
+      // Freeze frame 0, captured when P0303 was stored: warm-ish, light load.
+      this.frozen ??= { ...this._state(), t: 412, rpm: 1840, load: 38, coolant: 71, maf: 14.2, rail: 612, tps: 22, volts: 14.2, stft: 7.8, ltft: 9.4 };
+      if (b[1] === 0x00) return this._send('7E8', [0x42, 0x00, 0x00, ...this._supported(0x00)]);
+      if (b[1] === 0x02) return this._send('7E8', [0x42, 0x02, 0x00, ...(this.codes.length ? [this.codes[0] >> 8, this.codes[0] & 0xff] : [0, 0])]);
+      const data = this.codes.length ? this._encodePid(b[1], this.frozen) : null;
+      return data ? this._send('7E8', [0x42, b[1], 0x00, ...data]) : this._reply('NO DATA\r\r>');
+    }
     if (sid === 0x22 && b.length === 3) return this._readDid((b[1] << 8) | b[2]);
     if (sid === 0x10) return this._send('7E8', [0x50, pid, 0x00, 0x32, 0x01, 0xf4]);
     if (sid === 0x3e) return this._send('7E8', [0x7e, pid & 0x7f]);
@@ -159,6 +166,11 @@ export class SimulatorTransport {
       const base = { 0x10ff: -0.2, 0x1105: 0.3, 0x1100: 2.4, 0x1104: -0.4 }[did];
       const v = Math.round((base + (Math.random() - 0.5) * 0.1) * 100) & 0xffff;
       data = [v >> 8, v & 0xff];
+    } else if (did === 0x121e) {
+      // specified rail pressure, raw × 100 hPa (= raw / 10 bar). Actual (PID 23) wanders around it.
+      const st = this._state();
+      const spec = Math.round(st.rail * 0.98 * 10);
+      data = [spec >> 8, spec & 0xff];
     } else if (did === 0x1139) { const v = Math.round((5.5 + Math.random() * 0.3) * 100); data = [v >> 8, v & 0xff]; }
     else if (did === 0xfd10) data = s16x4([12 + jitter(), -25 + jitter(), 340 + Math.sin(t) * 20, 8 + jitter()]);
     else if (did === 0xfd20) data = s16x4([150 + jitter(), -210 + jitter(), 2900 + jitter(), 90 + jitter()]);

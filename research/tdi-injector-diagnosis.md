@@ -42,6 +42,13 @@ Captured healthy-car values from OBDb's tests sit between about −1.5 and +0.3.
 
 The app ships these as `profiles/golf-mk7-tdi.json` (**Load Golf Mk7 TDI profile** button).
 
+## Rail pressure: specified vs actual
+The ECU commands a rail pressure and the pressure-control valve/pump chase it. A leaking injector
+(or a weak high-pressure pump) shows as **actual sagging below specified**, especially under load or
+right after start. The app plots both: standard PID 6D if the ECU supports it, otherwise PID 23
+(actual) against DID `121E` (specified, OBDb, raw × 100; the app assumes hPa → bar and warns if the
+ratio looks wrong). `121F` ("high fuel pressure control deviation") is in the TDI profile too.
+
 ## Physical tests (no electronics)
 - **Back-leak (return flow) test**: disconnect the injector return lines, fit graduated
   bottles, idle a set time. One injector returning much more than the others is worn. ◐
