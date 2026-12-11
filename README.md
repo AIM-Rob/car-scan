@@ -1,1 +1,37 @@
-# car-scan
+# Car Scan: OBD-II & CAN logger for the Golf Mk7
+
+A browser app for chasing a suspected **injector fault**. Plug an ELM327-compatible adapter into the
+OBD port, open the page in Chrome or Edge, and you get:
+
+- **Live data** logging with charts and CSV export. One-click *Injector preset*: RPM, load,
+  fuel trims, lambda, MAF, rail pressure, timing. Batched requests give ~6× faster sampling.
+- **Fault codes**: stored, pending and permanent, from every responding ECU, with descriptions for
+  injector/misfire/fuelling codes. Clear with confirmation.
+- **Misfires & injectors**: per-cylinder misfire counters from the ECU's own monitor (mode 06),
+  a plain-language assessment, and a guided coil-swap test procedure.
+- **CAN monitor**: raw frame capture (`ATMA`) with per-ID rates, changed-byte highlighting and CSV export.
+- **Terminal** for raw AT / OBD / UDS commands, and a **traffic log** of every frame sent/received.
+- **Simulator**: try everything without a car.
+
+## Quick start
+```bash
+npm start            # → http://localhost:8080  (no install needed, Node 18+)
+npm test             # parser unit tests
+```
+### Hosting on GitHub Pages
+`.github/workflows/pages.yml` runs the tests and publishes `index.html`, `css/` and `js/` on every push to `main`.
+One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The site appears at `https://<user>.github.io/car-scan/`. Pages on a private repo needs GitHub Pro (or make the repo public).
+
+Or any static server on `localhost`/`https`. Web Serial & Web Bluetooth refuse plain `http://` on other hosts.
+
+1. Ignition on (engine running for live data).
+2. Choose *USB* or *Bluetooth LE*, click **Connect**, pick the adapter.
+3. Live data → **Injector preset** → **Start logging**.
+
+See [research/adapters.md](research/adapters.md) for which adapters work, and
+[research/golf-mk7-diagnostics.md](research/golf-mk7-diagnostics.md) for how to read the results.
+
+## Safety
+Read-only except *Clear codes* and whatever you type in the Terminal. Don't use the app while
+driving. Have a passenger, or log while parked.

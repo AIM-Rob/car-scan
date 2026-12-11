@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Car Scan – Golf Mk7 OBD &amp; CAN logger</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23338ced'/></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Car Scan <small>Golf Mk7 · OBD-II &amp; CAN logger</small></h1>
+    <div class="connect">
+      <label>Adapter
+        <select id="transport">
+          <option value="serial">USB (ELM327 / OBDLink)</option>
+          <option value="ble">Bluetooth LE (ELM327)</option>
+          <option value="sim">Simulator (no car)</option>
+        </select>
+      </label>
+      <label id="baud-wrap">Baud
+        <select id="baud">
+          <option>38400</option>
+          <option>115200</option>
+          <option>500000</option>
+          <option>9600</option>
+        </select>
+      </label>
+      <button id="connect-btn" class="primary">Connect</button>
+    </div>
+  </header>
+
+  <div id="status" class="status" role="status">Not connected.</div>
+  <div id="compat" class="banner warn" hidden></div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="live" aria-selected="true">Live data</button>
+    <button role="tab" data-tab="dtc">Fault codes</button>
+    <button role="tab" data-tab="misfire">Misfires &amp; injectors</button>
+    <button role="tab" data-tab="can">CAN monitor</button>
+    <button role="tab" data-tab="term">Terminal</button>
+    <button role="tab" data-tab="log">Traffic log</button>
+  </nav>
+
+  <main>
+    <!-- LIVE DATA -->
+    <section id="tab-live" class="tab" role="tabpanel">
+      <div class="toolbar">
+        <button id="live-start" class="primary" disabled>Start logging</button>
+        <button id="preset-injector">Injector preset</button>
+        <button id="preset-none">Clear selection</button>
+        <label>Window
+          <select id="live-window"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="300">5 min</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="live-batch" checked> Batch PIDs (faster)</label>
+        <button id="live-export" disabled>Export CSV</button>
+        <span id="live-rate" class="muted"></span>
+      </div>
+      <details class="pid-picker" open>
+        <summary>PIDs to log <span id="pid-count" class="muted"></span></summary>
+        <div id="pid-list" class="pid-list"></div>
+      </details>
+      <div id="charts" class="charts"></div>
+    </section>
+
+    <!-- FAULT CODES -->
+    <section id="tab-dtc" class="tab" role="tabpanel" hidden>
+      <div class="toolbar">
+        <button id="dtc-read" class="primary" disabled>Read all codes</button>
+        <button id="dtc-clear" class="danger" disabled>Clear codes…</button>
+      </div>
+      <p class="muted">Reads generic OBD-II codes from every ECU that answers on the diagnostic bus (engine = 7E8, gearbox = 7E9).
+        Manufacturer codes stored only in VW-specific memory need VCDS/OBDeleven.</p>
+      <table class="data">
+        <thead><tr><th>ECU</th><th>Type</th><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody id="dtc-body"><tr><td colspan="4" class="muted">Not read yet.</td></tr></tbody>
+      </table>
+    </section>
+
+    <!-- MISFIRE -->
+    <section id="tab-misfire" class="tab" role="tabpanel" hidden>
+      <div class="toolbar">
+        <button id="mf-read" class="primary" disabled>Read misfire counters</button>
+        <label class="check"><input type="checkbox" id="mf-auto"> Auto-refresh every 5 s</label>
+      </div>
+      <p class="muted">Per-cylinder misfire counts from the engine ECU's own monitor (OBD mode 06, MIDs A1–A5). Petrol engines only. A diesel (TDI) does not report these.</p>
+      <div class="mf-grid">
+        <div>
+          <h3>Misfires this driving cycle</h3>
+          <div id="mf-current" class="bars" aria-label="Misfires per cylinder, current driving cycle"></div>
+        </div>
+        <div>
+          <h3>Average over last 10 driving cycles</h3>
+          <div id="mf-ewma" class="bars" aria-label="Misfires per cylinder, average of last 10 cycles"></div>
+        </div>
+      </div>
+      <h3>What the data says</h3>
+      <ul id="mf-notes" class="notes"><li class="muted">Read misfire counters (and ideally fault codes and live fuel trims) to get an assessment.</li></ul>
+      <details class="guide">
+        <summary>Guided injector test procedure</summary>
+        <ol>
+          <li>Read and note all fault codes, then save a screenshot or CSV. <strong>Don't clear them yet.</strong></li>
+          <li>Start the engine from cold. On <em>Live data</em> load the <em>Injector preset</em> and start logging.</li>
+          <li>Let it idle to 80&nbsp;°C+ coolant, then hold 2500&nbsp;rpm for 30&nbsp;s, then idle again. Export the CSV.</li>
+          <li>Read misfire counters. One cylinder far above the others means a per-cylinder fault (coil, plug, injector, compression).</li>
+          <li>Swap that cylinder's ignition coil with a neighbour, clear codes, repeat steps 2–4.
+            <br>Misfire follows the coil: <strong>coil</strong>. Stays put: swap plugs next. Still stays: <strong>injector</strong> or compression (do a compression test).</li>
+          <li>Fuel trims: total (STFT+LTFT) above +10&nbsp;% suggests lean (blocked injector, low rail pressure, air leak). Below −10&nbsp;% suggests rich (leaking injector).</li>
+        </ol>
+        <p class="muted">Never watch the screen while driving. Have a passenger run the app, or log while stationary.</p>
+      </details>
+    </section>
+
+    <!-- CAN MONITOR -->
+    <section id="tab-can" class="tab" role="tabpanel" hidden>
+      <div class="banner info">
+        On a Golf Mk7 the OBD socket is behind the <strong>gateway (J533)</strong>. You'll normally only see diagnostic traffic here, not the
+        engine's internal broadcast frames. Use the <em>Traffic log</em> to capture every request/response frame while logging live data.
+        Cheap ELM327 clones may stop with <code>BUFFER FULL</code> on busy buses. An OBDLink or genuine STN-based adapter copes better.
+      </div>
+      <div class="toolbar">
+        <label>Receive filter ID <input id="can-filter" placeholder="e.g. 7E8 (blank = all)" size="14" maxlength="3"></label>
+        <button id="can-start" class="primary" disabled>Start monitor</button>
+        <button id="can-export" disabled>Export CSV</button>
+        <span id="can-stats" class="muted"></span>
+      </div>
+      <table class="data mono">
+        <thead><tr><th>ID</th><th>Count</th><th>Rate</th><th>Last data</th></tr></thead>
+        <tbody id="can-body"><tr><td colspan="4" class="muted">No frames yet.</td></tr></tbody>
+      </table>
+    </section>
+
+    <!-- TERMINAL -->
+    <section id="tab-term" class="tab" role="tabpanel" hidden>
+      <p class="muted">Send raw ELM327 AT commands or hex requests. Example UDS read of the engine ECU (VW part number):
+        <code>ATSH7E0</code> then <code>22F187</code>. Responses show the CAN header first.
+        <strong>Only send commands you understand.</strong> Some services can change ECU settings.</p>
+      <pre id="term-out" class="terminal" aria-live="polite"></pre>
+      <form id="term-form" class="toolbar">
+        <input id="term-in" placeholder="ATI, 010C, 0902, ATSH7E0, 22F190 …" autocomplete="off" spellcheck="false" disabled>
+        <button class="primary" id="term-send" disabled>Send</button>
+      </form>
+    </section>
+
+    <!-- TRAFFIC LOG -->
+    <section id="tab-log" class="tab" role="tabpanel" hidden>
+      <div class="toolbar">
+        <button id="log-export">Export CSV</button>
+        <button id="log-clear">Clear</button>
+        <span id="log-count" class="muted"></span>
+      </div>
+      <p class="muted">Every command sent and every CAN frame received, timestamped. Shows the newest 300 lines; export gets everything.</p>
+      <pre id="log-out" class="terminal"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
