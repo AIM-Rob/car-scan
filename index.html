@@ -11,6 +11,12 @@
   <header class="topbar">
     <h1>Car Scan <small>Golf Mk7 · OBD-II &amp; CAN logger</small></h1>
     <div class="connect">
+      <label>Engine
+        <select id="engine">
+          <option value="tdi">Diesel (TDI)</option>
+          <option value="tsi">Petrol (TSI)</option>
+        </select>
+      </label>
       <label>Adapter
         <select id="transport">
           <option value="serial">USB (ELM327 / OBDLink)</option>
@@ -36,7 +42,8 @@
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="live" aria-selected="true">Live data</button>
     <button role="tab" data-tab="dtc">Fault codes</button>
-    <button role="tab" data-tab="misfire">Misfires &amp; injectors</button>
+    <button role="tab" data-tab="uds">Per-cylinder (measuring values)</button>
+    <button role="tab" data-tab="misfire">Misfires (petrol)</button>
     <button role="tab" data-tab="can">CAN monitor</button>
     <button role="tab" data-tab="term">Terminal</button>
     <button role="tab" data-tab="log">Traffic log</button>
@@ -77,8 +84,85 @@
       </table>
     </section>
 
+    <!-- MEASURING VALUES (UDS) -->
+    <section id="tab-uds" class="tab" role="tabpanel" hidden>
+      <div class="banner info">
+        Per-cylinder injector data isn't in generic OBD-II. VW keeps it in the engine ECU's <em>measuring values</em>, read with
+        UDS service <code>22</code> + a 2-byte data identifier (DID) on request ID <code>7E0</code>. The DIDs vary by ECU and software,
+        so this tab lets you <strong>find them</strong> (scanner + change finder below) and then log them. Everything here is read-only.
+        <br>On a <strong>TDI</strong>, the value to look for is the <em>injector quantity deviation</em> (idle smoothness correction) per cylinder.
+        A cylinder that is clearly off from the others at warm idle points to that injector.
+        Start with <strong>Load Golf Mk7 TDI profile</strong>: candidate DIDs from the open <a href="https://github.com/OBDb" target="_blank" rel="noopener">OBDb</a> database (CC BY-SA 4.0).
+      </div>
+      <div class="toolbar">
+        <button id="uds-read" class="primary" disabled>Read once</button>
+        <button id="uds-log" disabled>Start logging</button>
+        <label class="check"><input type="checkbox" id="uds-ext" disabled> Extended diagnostic session (10 03)</label>
+        <button id="uds-export" disabled>Export CSV</button>
+        <span id="uds-rate" class="muted"></span>
+      </div>
+
+      <h3>Per-cylinder comparison</h3>
+      <div id="uds-cyl" class="cyl-grid"></div>
+
+      <h3>Profile</h3>
+      <table class="data">
+        <thead><tr><th>Name</th><th>DID</th><th>Decode</th><th>Cylinder</th><th>Value</th><th></th></tr></thead>
+        <tbody id="uds-body"></tbody>
+      </table>
+      <form id="uds-add" class="toolbar add-form">
+        <label>Name <input name="name" placeholder="Injector qty deviation" size="18"></label>
+        <label>DID (hex) <input name="did" required placeholder="F40C" size="6" maxlength="6"></label>
+        <label>Type
+          <select name="type">
+            <option>u8</option><option>s8</option><option selected>u16</option><option>s16</option>
+            <option>u32</option><option>s32</option><option>ascii</option><option>hex</option>
+          </select>
+        </label>
+        <label title="Values packed in one DID, one per cylinder">Count <input name="count" type="number" min="1" max="12" value="1" style="width:5em"></label>
+        <label>Factor <input name="factor" type="number" step="any" value="1" style="width:6em"></label>
+        <label>Offset <input name="offset" type="number" step="any" value="0" style="width:6em"></label>
+        <label>Unit <input name="unit" size="8"></label>
+        <label>Cylinder <input name="cyl" type="number" min="1" max="12" style="width:5em" placeholder="–"></label>
+        <label>Group <input name="group" size="12" placeholder="optional"></label>
+        <label title="Flag a cylinder whose value goes beyond ± this">Limit ± <input name="limit" type="number" step="any" min="0" style="width:5em" placeholder="–"></label>
+        <button>Add</button>
+      </form>
+      <div class="toolbar">
+        <button id="uds-load-tdi" class="primary">Load Golf Mk7 TDI profile</button>
+        <button id="uds-load-std">Load standard DIDs</button>
+        <button id="uds-load-sim">Load simulator demo</button>
+        <button id="uds-export-profile">Export profile</button>
+        <label class="file-btn">Import profile <input type="file" id="uds-import-profile" accept="application/json,.json"></label>
+      </div>
+
+      <h3>DID scanner &amp; change finder</h3>
+      <p class="muted">Asks the engine ECU which DIDs exist (read-only, service 22 only). Typically 20–50 per second on a real
+        ECU, so a full 0000–FFFF scan takes 20–60 min. Start with a smaller range. Then use <em>Compare</em> to see which values change
+        between two conditions (e.g. cold vs warm idle, idle vs 1500 rpm). Four DIDs side by side with similar small values, or one
+        8-byte DID (4×s16), are good per-cylinder candidates.</p>
+      <div class="toolbar">
+        <label>From <input id="scan-from" value="0000" size="6" maxlength="4"></label>
+        <label>To <input id="scan-to" value="FFFF" size="6" maxlength="4"></label>
+        <button id="scan-start" class="primary" disabled>Start scan</button>
+        <button id="scan-baseline">Set baseline</button>
+        <button id="scan-compare" disabled>Compare (re-read)</button>
+        <button id="scan-export" disabled>Export results</button>
+        <span id="scan-progress" class="muted"></span>
+      </div>
+      <p id="scan-summary" class="muted"></p>
+      <table class="data">
+        <thead><tr><th>DID</th><th>Bytes</th><th>Data</th><th>Could be</th><th>Change</th><th></th></tr></thead>
+        <tbody id="scan-body"></tbody>
+      </table>
+    </section>
+
     <!-- MISFIRE -->
     <section id="tab-misfire" class="tab" role="tabpanel" hidden>
+      <div id="mf-diesel" class="banner warn" hidden>
+        You've selected a <strong>diesel</strong> engine. Diesels don't report misfire counters, so this tab will come back empty.
+        Use <em>Per-cylinder (measuring values)</em> for injector quantity deviation instead.
+      </div>
       <div class="toolbar">
         <button id="mf-read" class="primary" disabled>Read misfire counters</button>
         <label class="check"><input type="checkbox" id="mf-auto"> Auto-refresh every 5 s</label>

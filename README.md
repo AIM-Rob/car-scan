@@ -7,7 +7,10 @@ OBD port, open the page in Chrome or Edge, and you get:
   fuel trims, lambda, MAF, rail pressure, timing. Batched requests give ~6× faster sampling.
 - **Fault codes**: stored, pending and permanent, from every responding ECU, with descriptions for
   injector/misfire/fuelling codes. Clear with confirmation.
-- **Misfires & injectors**: per-cylinder misfire counters from the ECU's own monitor (mode 06),
+- **Per-cylinder (measuring values)**: reads VW engine-ECU data over UDS. Includes a ready-made
+  **Golf Mk7 TDI profile** (injection quantity deviation per cylinder, from the open OBDb database),
+  a side-by-side cylinder comparison that flags outliers, CSV logging, and a DID scanner/change finder.
+- **Misfires (petrol)**: per-cylinder misfire counters from the ECU's own monitor (mode 06),
   a plain-language assessment, and a guided coil-swap test procedure.
 - **CAN monitor**: raw frame capture (`ATMA`) with per-ID rates, changed-byte highlighting and CSV export.
 - **Terminal** for raw AT / OBD / UDS commands, and a **traffic log** of every frame sent/received.
@@ -35,3 +38,7 @@ See [research/adapters.md](research/adapters.md) for which adapters work, and
 ## Safety
 Read-only except *Clear codes* and whatever you type in the Terminal. Don't use the app while
 driving. Have a passenger, or log while parked.
+
+## Credits
+Candidate VW measuring-value DIDs in `profiles/golf-mk7-tdi.json` are adapted from
+[OBDb](https://github.com/OBDb) (CC BY-SA 4.0).

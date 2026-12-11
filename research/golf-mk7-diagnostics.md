@@ -1,5 +1,7 @@
 # Golf Mk7 (MQB, 2013–2020) injector diagnostics
 
+> **The car is a 2014 1.6 TDI BlueMotion (diesel).** See [tdi-injector-diagnosis.md](tdi-injector-diagnosis.md) first. The petrol sections below are kept for reference.
+
 ## First: which engine?
 Find it from the VIN (status bar after connecting), the V5C/registration doc, or the engine code
 sticker. It changes what you can measure. ◐
@@ -20,9 +22,9 @@ sticker. It changes what you can measure. ◐
 ## What it can't see (needs VW-specific tools or UDS)
 - Per-cylinder injector timing/quantity corrections, misfire-by-cylinder *live* measuring blocks,
   injector cut-out tests, adaptations. These sit behind VW measuring values (UDS service 0x22
-  on the engine ECU, request ID 7E0 / response 7E8). DIDs for these are **? unverified**.
-  Don't guess. Use VCDS/OBDeleven or a published label file to find them, then read them
-  via the Terminal tab (`ATSH7E0`, `22xxxx`).
+  on the engine ECU, request ID 7E0 / response 7E8). The app's **Per-cylinder** tab reads them.
+  Candidate DIDs come from the open OBDb database (see tdi-injector-diagnosis.md), and there's
+  a DID scanner for anything not listed.
 - Standard ISO 14229 identifiers that do work: `22F190` VIN, `22F187` spare part number,
   `22F189` software version. ◐
 - Internal powertrain CAN broadcast: the OBD socket sits behind the **gateway (J533)**, so

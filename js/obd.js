@@ -120,6 +120,9 @@ export const PIDS = {
 /** PIDs worth watching for an injector fault on a 4-cylinder petrol (TSI) engine. */
 export const INJECTOR_PRESET = [0x0c, 0x04, 0x05, 0x03, 0x06, 0x07, 0x34, 0x44, 0x10, 0x23, 0x0e];
 
+/** PIDs worth watching on a common-rail diesel (TDI): no fuel trims or lambda control on these. */
+export const DIESEL_PRESET = [0x0c, 0x04, 0x05, 0x23, 0x5e, 0x10, 0x0b, 0x42];
+
 /** Decode a mode 01 PID from assembled messages. Returns {ecu, value} or null. */
 export function decodePid(pid, messages) {
   const def = PIDS[pid];

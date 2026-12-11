@@ -13,6 +13,7 @@ export class Elm327 {
     this.pending = null;
     this.chain = Promise.resolve();
     this.monitor = null;
+    this.header = '7DF'; // ELM327 default for 11-bit CAN OBD requests
     transport.onData((chunk) => this._onData(chunk));
   }
 
@@ -50,9 +51,9 @@ export class Elm327 {
     }
   }
 
-  /** Send a command and resolve with the raw text up to the '>' prompt. Commands are queued. */
-  send(cmd, timeout = 4000) {
-    const run = () => new Promise((resolve, reject) => {
+  /** Write one command and wait for the '>' prompt. Must only run inside the queue. */
+  _exec(cmd, timeout) {
+    return new Promise((resolve, reject) => {
       if (this.monitor) return reject(new Error('Adapter is in monitor mode'));
       this.buffer = '';
       const timer = setTimeout(() => {
@@ -63,6 +64,25 @@ export class Elm327 {
       this.onTraffic('tx', cmd);
       this.t.write(`${cmd}\r`).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
     });
+  }
+
+  /**
+   * Send a command and resolve with the raw text up to the '>' prompt. Commands are queued.
+   * If `header` is given (e.g. '7DF' functional OBD, '7E0' engine ECU), the CAN header is
+   * switched first within the same queue slot, so concurrent callers can't interleave.
+   */
+  send(cmd, timeout = 4000, header = null) {
+    const run = async () => {
+      if (header && header !== this.header) {
+        await this._exec(`ATSH${header}`, 2000);
+        this.header = header;
+      }
+      const compact = cmd.replace(/\s+/g, '').toUpperCase();
+      const r = await this._exec(cmd, timeout);
+      if (compact.startsWith('ATSH')) this.header = compact.slice(4);
+      if (compact === 'ATZ' || compact === 'ATD' || compact === 'ATWS') this.header = '7DF';
+      return r;
+    };
     const p = this.chain.then(run, run);
     this.chain = p.catch(() => {});
     return p;

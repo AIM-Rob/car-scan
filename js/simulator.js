@@ -82,6 +82,7 @@ export class SimulatorTransport {
       case 0x33: return [101];
       case 0x34: return [...u16(s.lambda * 32768), 0x80, 0x00];
       case 0x42: return u16(s.volts * 1000);
+      case 0x5e: return u16((0.8 + s.load * 0.1) * 20);
       case 0x44: return u16(32768);
       case 0x46: return u8(12 + 40);
       case 0x5c: return u8(s.coolant - 5 + 40);
@@ -136,8 +137,35 @@ export class SimulatorTransport {
       return this._send('7E8', [0x46, pid, 0x0b, 0x24, ewma >> 8, ewma & 0xff, 0, 0, 0xff, 0xff,
         pid, 0x0c, 0x24, v >> 8, v & 0xff, 0, 0, 0xff, 0xff]);
     }
+    if (sid === 0x22 && b.length === 3) return this._readDid((b[1] << 8) | b[2]);
+    if (sid === 0x10) return this._send('7E8', [0x50, pid, 0x00, 0x32, 0x01, 0xf4]);
+    if (sid === 0x3e) return this._send('7E8', [0x7e, pid & 0x7f]);
     if (sid === 0x09 && pid === 0x02) return this._send('7E8', [0x49, 0x02, 0x01, ...[...VIN].map((c) => c.charCodeAt(0))]);
     return this._reply('NO DATA\r\r>');
+  }
+
+  // UDS ReadDataByIdentifier. FDxx DIDs are made up for the demo; F4xx mirror OBD PIDs (standard).
+  _readDid(did) {
+    const ascii = (str) => [...str].map((c) => c.charCodeAt(0));
+    const s16x4 = (vals) => vals.flatMap((v) => { const n = Math.round(v) & 0xffff; return [n >> 8, n & 0xff]; });
+    const t = this._state().t;
+    const jitter = () => (Math.random() - 0.5) * 30;
+    let data = null;
+    if (did === 0xf190) data = ascii(VIN);
+    else if (did === 0xf187) data = ascii('04L906026SIM');
+    else if (did === 0xf189) data = ascii('SIM1');
+    else if ((did >> 8) === 0xf4) data = this._encodePid(did & 0xff);
+    else if ([0x10ff, 0x1105, 0x1100, 0x1104].includes(did)) {
+      const base = { 0x10ff: -0.2, 0x1105: 0.3, 0x1100: 2.4, 0x1104: -0.4 }[did];
+      const v = Math.round((base + (Math.random() - 0.5) * 0.1) * 100) & 0xffff;
+      data = [v >> 8, v & 0xff];
+    } else if (did === 0x1139) { const v = Math.round((5.5 + Math.random() * 0.3) * 100); data = [v >> 8, v & 0xff]; }
+    else if (did === 0xfd10) data = s16x4([12 + jitter(), -25 + jitter(), 340 + Math.sin(t) * 20, 8 + jitter()]);
+    else if (did === 0xfd20) data = s16x4([150 + jitter(), -210 + jitter(), 2900 + jitter(), 90 + jitter()]);
+    else if (did >= 0xfd00 && did <= 0xfd3f && did % 3 === 0) data = [did & 0xff, (did * 7) & 0xff]; // static filler
+    else if (did === 0xfd31) data = [Math.round(t) & 0xff]; // a counter that changes
+    if (data) return this._send('7E8', [0x62, did >> 8, did & 0xff, ...data]);
+    return this._send('7E8', [0x7f, 0x22, 0x31]);
   }
 
   _startMonitor() {

@@ -98,3 +98,27 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .terminal .tx { color: var(--series-1); }
 .terminal .err { color: var(--critical); }
 .chart.readout { align-self: start; }
+
+.cyl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+.cyl-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+.cyl-card h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.cyl-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 8px; }
+.cyl-cell { display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 4px; border: 1px solid transparent; }
+.cyl-cell.hot { border-color: var(--critical); }
+.cyl-label { font-size: 12px; color: var(--text-secondary); }
+.cyl-val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cyl-track { position: relative; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.cyl-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--text-secondary); }
+.cyl-bar { position: absolute; top: 1px; bottom: 1px; background: var(--series-1); border-radius: 3px; }
+.cyl-cell.hot .cyl-bar { background: var(--critical); }
+.cyl-note { margin: 8px 0 0; }
+.cyl-note.critical { color: var(--critical); }
+.cyl-note.critical::before { content: "● Fault: "; font-weight: 700; }
+.cyl-note.warning::before { content: "▲ "; color: var(--warning); }
+.cyl-cell.odd { border-color: var(--warning); }
+.cyl-limit { margin: 4px 0 0; font-size: 12px; }
+.add-form { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin-top: 8px; }
+.file-btn { flex-direction: row; align-items: center; cursor: pointer; color: var(--text-primary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 14px; }
+.file-btn input { display: none; }
+tr.changed td { color: var(--series-1); }
+.banner a { color: var(--series-1); }
