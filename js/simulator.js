@@ -34,6 +34,19 @@ export class SimulatorTransport {
     this.pendingCodes = [0x0269];
     this.misfire = { 0xa2: 2, 0xa3: 1, 0xa4: 37, 0xa5: 0 };
     this.monitorTimer = null;
+    this.u1113 = true; // a typical VW-only "function limited due to fault message" code
+    this.moduleDtcs = { '70E': [[0x91, 0x2e, 0x13, 0x08]], '710': [[0xc1, 0x01, 0x00, 0x28]] };
+  }
+
+  /** UDS fault records [hi, mid, ftb, status] for the module the header points at, or null if absent. */
+  _udsDtcs(hdr) {
+    if (hdr === '7E0') {
+      const recs = this.codes.map((c) => [c >> 8, c & 0xff, 0x00, c === 0x0269 ? 0x2f : 0x28]);
+      if (this.u1113) recs.push([0xd1, 0x13, 0x00, 0x08]);
+      return recs;
+    }
+    if (!SIM_MODULES[hdr]) return null;
+    return this.moduleDtcs[hdr] ?? [];
   }
 
   static supported() { return true; }
@@ -191,6 +204,23 @@ export class SimulatorTransport {
       if (b[1] === 0x02) return this._send('7E8', [0x42, 0x02, 0x00, ...(this.codes.length ? [this.codes[0] >> 8, this.codes[0] & 0xff] : [0, 0])]);
       const data = this.codes.length ? this._encodePid(b[1], this.frozen) : null;
       return data ? this._send('7E8', [0x42, b[1], 0x00, ...data]) : this._reply('NO DATA\r\r>');
+    }
+    if (sid === 0x19 && b[1] === 0x02) {
+      const hdr = this.hdr ?? '7DF';
+      const recs = hdr === '7DF' ? null : this._udsDtcs(hdr);
+      if (!recs) return this._reply('NO DATA\r\r>');
+      return this._send(hdr === '7E0' ? '7E8' : SIM_MODULES[hdr].res, [0x59, 0x02, 0xff, ...recs.flat()]);
+    }
+    if (sid === 0x14) {
+      const hdr = this.hdr ?? '7DF';
+      if (hdr === '7E0') {
+        this.codes = []; this.pendingCodes = []; this.u1113 = false; this.frozen = null;
+        setTimeout(() => { this.codes = [0x0269]; this.pendingCodes = [0x0269]; }, 1500);
+        return this._send('7E8', [0x54]);
+      }
+      if (!SIM_MODULES[hdr]) return this._reply('NO DATA\r\r>');
+      this.moduleDtcs[hdr] = [];
+      return this._send(SIM_MODULES[hdr].res, [0x54]);
     }
     if (sid === 0x22 && b.length === 3) {
       const hdr = this.hdr ?? '7DF';

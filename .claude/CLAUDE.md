@@ -24,7 +24,10 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
 ## Layout
 - `index.html`, `css/style.css`: single page, dark UI, tabs.
 - `js/obd.js`: **pure** parsing (ELM lines → ISO-TP → mode 01/03/06/09). Keep it DOM-free; unit-test here.
-- `js/elm327.js`: serialised command queue (waits for `>` prompt) + ATMA monitor mode.
+- `js/elm327.js`: serialised command queue (waits for `>` prompt) + ATMA monitor mode. Hardened for clones:
+  drops echoed command lines, retries once on STOPPED/BUFFER FULL/CAN ERROR, re-applies settings after an
+  unsolicited reset (LV RESET / banner mid-session), reports a stall after 3 timeouts (`onEvent`).
+  `parseElmLines` also accepts spaces-off (`7E80641…`) and headers-off replies (ecu null = wildcard).
 - `js/transport.js`: Web Serial and Web Bluetooth (BLE UART) transports.
 - `js/uds.js`: **pure** UDS 0x22 helpers (parse reply/NRC, decode s16/u16/arrays, outlier check).
 - `js/measuring.js`: Per-cylinder tab (profile, per-cylinder comparison, logging, DID scanner).
@@ -44,6 +47,11 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   `diffBackups`/`codingByteDiff` are pure and tested. Backups in localStorage `carscan.codingBackups`.
   **Coding/adaptation writes are deliberately not implemented** (VW data unpublished, risk of bricking;
   the owner uses OBDeleven/VCDS for coding).
+- `js/vwdtc.js`: **pure** UDS fault memory: `parseUdsDtcs` (0x19 02 FF → code + FTB + status, VCDS-style
+  Active/Intermittent/Pending, skips status-0 entries), `parseClear` (0x14 FF FF FF), `toEvidence`.
+- `js/faultscan.js`: VW fault memory scan of all `MODULES` + per-module clear (falls back to extended session
+  1003 if the module refuses) + re-check + clear history. `readEngineVwDtcs` feeds both Diagnose tests.
+  `targetModule`/`restoreDefault` (in modules.js) are shared by the module list and the fault scan.
 - `js/rail.js`: rail pressure specified vs actual (PID 6D, else PID 23 + DID 121E with a scale sanity check).
 - `js/backleak.js`: back-leak test helper (pure `assessBackLeak` + UI). Data in localStorage.
 - `js/csvview.js`: CSV parser + `csvToSeries` for reviewing exported logs.

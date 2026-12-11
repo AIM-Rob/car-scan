@@ -65,6 +65,25 @@ export function codingByteDiff(a = '', b = '') {
   return diffs;
 }
 
+// ---------------- adapter targeting (shared with the fault scan) ----------------
+
+/** Point the adapter at one module: header, receive filter and flow-control header. */
+export async function targetModule(elm, m) {
+  await elm.send(`ATSH${m.req}`);
+  await elm.send(`ATCRA${m.res}`);
+  // Flow control must go to the module's request ID, or multi-frame replies stall.
+  // Old clones answer '?' to these; they then fall back to their default flow control.
+  await elm.send(`ATFCSH${m.req}`);
+  await elm.send('ATFCSD300000');
+  await elm.send('ATFCSM1');
+}
+
+/** Back to normal OBD-II operation. */
+export async function restoreDefault(elm) {
+  if (!elm) return;
+  for (const c of ['ATFCSM0', 'ATCRA', 'ATSH7DF']) { try { await elm.send(c); } catch {} }
+}
+
 // ---------------- UI ----------------
 
 const STORE = 'carscan.codingBackups';
@@ -75,24 +94,8 @@ export function initModules(ctx) {
   let running = false;
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) ?? []; } catch { return []; } };
 
-  /** Point the adapter at one module: header, receive filter and flow-control header. */
-  async function target(m) {
-    const elm = ctx.elm();
-    await elm.send(`ATSH${m.req}`);
-    await elm.send(`ATCRA${m.res}`);
-    // Flow control must go to the module's request ID, or multi-frame replies stall.
-    try {
-      await elm.send(`ATFCSH${m.req}`);
-      await elm.send('ATFCSD300000');
-      await elm.send('ATFCSM1');
-    } catch { /* older clones: fall back to the adapter's default flow control */ }
-  }
-
-  async function restore() {
-    const elm = ctx.elm();
-    if (!elm) return;
-    for (const c of ['ATFCSM0', 'ATCRA', 'ATSH7DF']) { try { await elm.send(c); } catch {} }
-  }
+  const target = (m) => targetModule(ctx.elm(), m);
+  const restore = () => restoreDefault(ctx.elm());
 
   async function readModule(m) {
     const elm = ctx.elm();

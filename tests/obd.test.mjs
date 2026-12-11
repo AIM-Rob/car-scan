@@ -88,3 +88,23 @@ test('BLE picker options include the Veepeak FFF0 service and name filters', asy
   assert.ok(o.optionalServices.includes(0xfff0));
   assert.equal(bleRequestOptions(true).acceptAllDevices, true);
 });
+
+test('clone that ignores ATS1 (spaces off, headers on)', async () => {
+  const { messages } = parseResponse('7E8064100BE3FA813\r');
+  assert.deepEqual(messages[0], { ecu: '7E8', data: [0x41, 0x00, 0xbe, 0x3f, 0xa8, 0x13] });
+});
+
+test('clone that ignores ATH1 (headers off) single and multi-frame', async () => {
+  let r = parseResponse('41 0C 1A F8 \r\r>');
+  assert.equal(decodePid(0x0c, r.messages).value, 0x1af8 / 4);
+  r = parseResponse('410D32\r');
+  assert.equal(decodePid(0x0d, r.messages).value, 0x32);
+  r = parseResponse('014\r0: 49 02 01 57 56 57\r1: 5A 5A 5A 41 55 5A 48\r2: 57 31 32 33 34 35 36\r');
+  assert.equal(String.fromCharCode(...r.messages[0].data.slice(3)), 'WVWZZZAUZHW123456');
+});
+
+test('adapter errors are reported, NO DATA is not an error', () => {
+  assert.deepEqual(parseResponse('SEARCHING...\rCAN ERROR\r').errors, ['CAN ERROR']);
+  assert.deepEqual(parseResponse('NO DATA\r').errors, []);
+  assert.deepEqual(parseResponse('?\r').errors, ['?']);
+});
