@@ -28,7 +28,14 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   drops echoed command lines, retries once on STOPPED/BUFFER FULL/CAN ERROR, re-applies settings after an
   unsolicited reset (LV RESET / banner mid-session), reports a stall after 3 timeouts (`onEvent`).
   `parseElmLines` also accepts spaces-off (`7E80641…`) and headers-off replies (ecu null = wildcard).
-- `js/transport.js`: Web Serial and Web Bluetooth (BLE UART) transports.
+- `js/transport.js`: Web Serial and Web Bluetooth (BLE UART) transports. `BleTransport` tracks `stage`
+  (browser/choose/connect/services/notify/init), retries GATT connect ×3 and service discovery ×2, prefers
+  FFF0/FFF1/FFF2 (Veepeak), FFE0/FFE1, 18F0/2AF0/2AF1 by UUID, writes **with response** when supported
+  (switches mode once on a write error), and logs each step to the Traffic log as `ble` lines.
+- `js/connerr.js`: **pure** `explainConnectError(err, stage, kind)` → title + fix steps + raw text, shown
+  in `#conn-help`. Over BLE, `Elm327.init(log, { soft: true })` skips ATZ (it can reboot some BLE radios and
+  drop the link): wake → ATI (one retry) → ATD → settings.
+- `tests/ble.test.mjs` has a fake Veepeak-style GATT device; reuse it for BLE regressions.
 - `js/uds.js`: **pure** UDS 0x22 helpers (parse reply/NRC, decode s16/u16/arrays, outlier check).
 - `js/measuring.js`: Per-cylinder tab (profile, per-cylinder comparison, logging, DID scanner).
 - `profiles/*.json`: measuring-value profiles. `golf-mk7-tdi.json` is derived from OBDb (CC BY-SA 4.0). Keep attribution.
