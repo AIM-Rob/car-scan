@@ -228,7 +228,7 @@ export function initDiagnose(ctx) {
 
       // Cold check
       check();
-      const coolant = await readPid(0x05);
+      const coolant = await readPid(0x05).catch(() => null);
       const iat = await readPid(0x0f).catch(() => null);
       const coldOk = coolant != null && coolant <= 45;
       step('cold', coldOk ? 'done' : 'warn', `Coolant ${coolant?.toFixed(0) ?? '?'} °C, intake air ${iat?.toFixed(0) ?? '?'} °C${coldOk ? '' : '. Not a true cold start (best after sitting 6+ hours), continuing anyway.'}`);
@@ -237,7 +237,7 @@ export function initDiagnose(ctx) {
       const log = { samples: [], crankT: null, startT: null, markers: [] };
       const t0 = performance.now();
       const now = () => (performance.now() - t0) / 1000;
-      log.samples.push({ t: 0, rpm: await readPid(0x0c), coolant, iat });
+      log.samples.push({ t: 0, rpm: await readPid(0x0c).catch(() => null), coolant, iat });
       if (log.samples[0].rpm > 300) {
         step('start', 'warn', 'Engine was already running, so the start itself was not captured.');
       } else {
@@ -345,14 +345,14 @@ export function initDiagnose(ctx) {
 
       // 2. conditions (wait for warm-up unless skipped)
       check();
-      let coolant = await readPid(0x05);
+      let coolant = await readPid(0x05).catch(() => null);
       const waitStart = performance.now();
       while (coolant != null && coolant < 80 && !skipWarmup && (performance.now() - waitStart) < 20 * 60e3) {
         check();
         step('conditions', 'action', `Waiting for warm-up: ${coolant.toFixed(0)} °C of 80 °C. Let it idle.`);
         $('dx-skip').hidden = false;
         await sleep(2000);
-        coolant = await readPid(0x05);
+        coolant = await readPid(0x05).catch(() => coolant); // one slow reply shouldn't end a 20-minute wait
       }
       $('dx-skip').hidden = true;
       const rpm = [];
@@ -640,5 +640,6 @@ export function initDiagnose(ctx) {
     setEnabled(idle) { $('dx-run').disabled = !running && !idle; },
     onDisconnect() { cancelled = true; },
     get report() { return lastReport; },
+    get running() { return running; },
   };
 }

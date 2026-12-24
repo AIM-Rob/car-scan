@@ -119,3 +119,10 @@ test('error explanations', () => {
   assert.match(explainConnectError(Object.assign(new Error('GATT Server is disconnected.'), { name: 'NetworkError' }), 'services', 'ble').title, /link dropped/);
   assert.match(explainConnectError(Object.assign(new Error('x'), { name: 'SecurityError' }), 'choose').title, /blocked/);
 });
+
+test('Bluetooth switched off is not reported as an unsupported browser', () => {
+  const off = Object.assign(new Error('Bluetooth adapter not available (is Bluetooth switched on?)'), { name: 'NotFoundError' });
+  assert.match(explainConnectError(off, 'browser', 'ble').title, /Bluetooth isn't available/);
+  const chrome = Object.assign(new Error('Bluetooth adapter not available.'), { name: 'NotFoundError' });
+  assert.match(explainConnectError(chrome, 'choose', 'ble').title, /Bluetooth isn't available/);
+});

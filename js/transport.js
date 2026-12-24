@@ -24,7 +24,7 @@ export class SerialTransport {
   async _readLoop() {
     const decoder = new TextDecoder();
     try {
-      while (this.port?.readable) {
+      while (this.port?.readable && !this.closing) {
         this.reader = this.port.readable.getReader();
         try {
           for (;;) {
@@ -47,6 +47,7 @@ export class SerialTransport {
   }
 
   async disconnect() {
+    this.closing = true; // stop the read loop from taking a new reader, or port.close() fails and the port stays open
     try { await this.reader?.cancel(); } catch {}
     try { this.writer?.releaseLock(); } catch {}
     try { await this.port?.close(); } catch {}

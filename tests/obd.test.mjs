@@ -108,3 +108,11 @@ test('adapter errors are reported, NO DATA is not an error', () => {
   assert.deepEqual(parseResponse('NO DATA\r').errors, []);
   assert.deepEqual(parseResponse('?\r').errors, ['?']);
 });
+
+test('decodeMultiPid uses the engine reply when the gearbox answers first', async () => {
+  const { parseResponse, decodeMultiPid } = await import('../js/obd.js');
+  const raw = '7E8 10 0B 41 0C 0C 30 05 7B\r7E9 05 41 0C 0C 30 AA AA\r7E8 21 23 01 F4 0D 00 AA AA';
+  const vals = decodeMultiPid(parseResponse(raw).messages);
+  assert.equal(vals.get(0x05), 0x7b - 40);
+  assert.ok(vals.has(0x23) && vals.has(0x0d));
+});

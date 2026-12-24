@@ -181,7 +181,9 @@ export function decodePid(pid, messages) {
  * Returns Map(pid -> value) or null if it could not be walked.
  */
 export function decodeMultiPid(messages) {
-  const m = messages.find((x) => x.data[0] === 0x41);
+  // Several ECUs can answer a functional request (engine 7E8, gearbox 7E9…), in completion order:
+  // the engine's long multi-frame reply often completes after the gearbox's short one.
+  const m = engineFirst(messages.filter((x) => x.data[0] === 0x41))[0];
   if (!m) return null;
   const out = new Map();
   let i = 1;
@@ -195,6 +197,11 @@ export function decodeMultiPid(messages) {
     i += 1 + def.bytes;
   }
   return out;
+}
+
+/** Messages ordered engine ECU (7E8) first, then by most data. */
+export function engineFirst(messages) {
+  return [...messages].sort((a, b) => (b.ecu === '7E8') - (a.ecu === '7E8') || b.data.length - a.data.length);
 }
 
 /** Decode a "supported PIDs" bitmap response (01 00 / 01 20 / ...). Returns array of PIDs. */

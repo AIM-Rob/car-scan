@@ -102,7 +102,7 @@ export function initModules(ctx) {
     const out = { addr: m.addr, listName: m.name, req: m.req, res: m.res };
     for (const d of ID_DIDS) {
       try {
-        const r = parseReadDid(parseResponse(await elm.send(`22${d.did}`, 1500)).messages, d.did, m.res);
+        const r = parseReadDid(parseResponse(await elm.send(`22${d.did}`, 1500, m.req)).messages, d.did, m.res);
         if (r?.ok) out[d.key] = decodeDid(r.data, { type: d.type }).text;
         else if (r && !r.ok && d.did === 'F187') return null; // answered, but not even an ID: treat as absent
         else if (!r && d.did === 'F187') return null; // no answer at all: module not fitted

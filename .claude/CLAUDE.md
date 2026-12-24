@@ -28,6 +28,13 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   drops echoed command lines, retries once on STOPPED/BUFFER FULL/CAN ERROR, re-applies settings after an
   unsolicited reset (LV RESET / banner mid-session), reports a stall after 3 timeouts (`onEvent`).
   `parseElmLines` also accepts spaces-off (`7E80641…`) and headers-off replies (ecu null = wildcard).
+  After a timeout the link is marked stale: a late `>` with nothing pending is discarded, and the next send
+  waits ≤400 ms for it, so replies can't drift one command behind. ATI/'' replies aren't treated as resets.
+  BLE wake-up is `ATE0`, never a bare CR (an ELM327 repeats its last command on an empty line).
+- Multi-ECU replies (engine 7E8 + DSG 7E9): use `engineFirst()` from obd.js when picking a mode 01 reply.
+- Exclusive adapter work (module scan, fault scan, self-test, CAN monitor) must only start when nothing
+  else is using the adapter: not polling, not busy, Diagnose not running, measuring not active (see setEnabled).
+  Module-targeted sends pass `m.req` as the header (the measuring tab's tester-present timer switches ATSH).
 - `js/transport.js`: Web Serial and Web Bluetooth (BLE UART) transports. `BleTransport` tracks `stage`
   (browser/choose/connect/services/notify/init), retries GATT connect ×3 and service discovery ×2, prefers
   FFF0/FFF1/FFF2 (Veepeak), FFE0/FFE1, 18F0/2AF0/2AF1 by UUID, writes **with response** when supported
