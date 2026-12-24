@@ -124,9 +124,25 @@ export class Elm327 {
   }
 
   /** Reset and configure for VW MQB (Golf Mk7): ISO 15765-4 CAN, 11-bit, 500 kbaud. */
-  async init(log = () => {}) {
-    const reset = await this.send('ATZ', 6000);
-    const version = (reset.match(/ELM327[^\r\n>]*/i) || [reset.trim()])[0];
+  /**
+   * @param log   status callback
+   * @param soft  true for Bluetooth: skip the ATZ hard reset, which reboots the radio on some BLE
+   *              adapters and drops the link. Wake it, identify it (ATI) and restore defaults (ATD).
+   */
+  async init(log = () => {}, { soft = false } = {}) {
+    let version;
+    if (soft) {
+      try { await this.send('', 1500); } catch { /* wake-up: some adapters stay silent */ }
+      let ati;
+      for (let attempt = 1; ; attempt++) {
+        try { ati = await this.send('ATI', 4000); break; } catch (e) { if (attempt >= 2) throw e; log('No answer yet, retrying…'); }
+      }
+      version = (ati.match(/ELM327[^\r\n>]*/i) || [ati.trim()])[0];
+      await this.send('ATD', 3000);
+    } else {
+      const reset = await this.send('ATZ', 6000);
+      version = (reset.match(/ELM327[^\r\n>]*/i) || [reset.trim()])[0];
+    }
     log(`Adapter: ${version}`);
     for (const cmd of this.initCmds) {
       const r = await this.send(cmd);

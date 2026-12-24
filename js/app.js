@@ -2,6 +2,7 @@ import { SerialTransport, BleTransport } from './transport.js';
 import { SimulatorTransport } from './simulator.js';
 import { ReplayTransport } from './replay.js';
 import { initSelfTest } from './selftest.js';
+import { explainConnectError } from './connerr.js';
 import { Elm327 } from './elm327.js';
 import {
   PIDS, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
@@ -80,7 +81,7 @@ function renderLog() {
   if ($('tab-log').hidden) return;
   const tail = state.traffic.slice(-300);
   $('log-out').textContent = tail
-    .map(([t, d, l]) => `${new Date(t).toISOString().slice(11, 23)} ${d === 'tx' ? '→' : d === 'mon' ? '·' : '←'} ${l}`)
+    .map(([t, d, l]) => `${new Date(t).toISOString().slice(11, 23)} ${d === 'tx' ? '→' : d === 'mon' ? '·' : d === 'ble' ? '⚙' : '←'} ${l}`)
     .join('\n');
   $('log-out').scrollTop = $('log-out').scrollHeight;
 }
@@ -138,16 +139,19 @@ function checkCompat() {
 async function connect() {
   const kind = $('transport').value;
   const t = kind === 'serial' ? new SerialTransport(Number($('baud').value))
-    : kind === 'ble' ? new BleTransport({ showAll: $('ble-all').checked })
+    : kind === 'ble' ? new BleTransport({ showAll: $('ble-all').checked, log: (line) => onTraffic('ble', line) })
       : kind === 'replay' ? new ReplayTransport()
         : new SimulatorTransport();
   setStatus('Connecting…');
+  $('conn-help').hidden = true;
+  let stage = 'connect';
   try {
     await t.connect();
+    stage = 'init';
     state.transport = t;
     state.elm = new Elm327(t, { onTraffic, onEvent: onAdapterEvent });
-    t.onClose(() => { if (state.connected) disconnect('Adapter disconnected.'); });
-    const info = await state.elm.init((m) => setStatus(m));
+    t.onClose(() => { if (state.connected) disconnect('Adapter disconnected (Bluetooth link closed or adapter unplugged).'); });
+    const info = await state.elm.init((m) => setStatus(m), { soft: kind === 'ble' });
     state.connected = true;
     state.rail.reader.reset();
     setEnabled();
@@ -158,14 +162,42 @@ async function connect() {
     setStatus(`${info.version} · ${t.label} · battery ${info.voltage || '?'}${vin ? ` · VIN ${vin}` : ''}`, 'ok');
   } catch (e) {
     console.error(e);
-    const hint = /Timeout waiting for reply to "ATZ"/.test(e.message)
-      ? ' The adapter connected but never answered ELM327 commands. Adapters locked to their own app (OBDeleven, Carly…) can\'t be used. For USB, also try another baud rate.'
-      : /User cancelled|chooser/i.test(e.message) && kind === 'ble' ? ' If your adapter wasn\'t in the list, tick "Show all devices" and try again.' : '';
-    setStatus(`Connection failed: ${e.message}.${hint}`, 'err');
+    const where = t.stage && t.stage !== 'init' ? t.stage : stage;
+    onTraffic('ble', `Connection failed at step "${where}": ${e.name}: ${e.message}`);
+    showConnectHelp(explainConnectError(e, where, kind));
     try { await t.disconnect(); } catch {}
     state.connected = false;
     setEnabled();
   }
+}
+
+/** Replace the one-line error with a short explanation and concrete fixes. */
+function showConnectHelp({ title, steps, raw }) {
+  setStatus(`Connection failed: ${title}`, 'err');
+  const box = $('conn-help');
+  box.hidden = false;
+  box.innerHTML = '';
+  const h = document.createElement('strong');
+  h.textContent = title;
+  const ol = document.createElement('ol');
+  for (const s of steps) { const li = document.createElement('li'); li.textContent = s; ol.appendChild(li); }
+  const r = document.createElement('div');
+  r.className = 'muted mono';
+  r.textContent = `Technical detail: ${raw}`;
+  const actions = document.createElement('div');
+  actions.className = 'toolbar';
+  const retry = document.createElement('button');
+  retry.className = 'primary';
+  retry.textContent = 'Try again';
+  retry.addEventListener('click', () => { box.hidden = true; connect(); });
+  const bundle = document.createElement('button');
+  bundle.textContent = 'Download debug bundle';
+  bundle.addEventListener('click', downloadDebugBundle);
+  const close = document.createElement('button');
+  close.textContent = 'Dismiss';
+  close.addEventListener('click', () => { box.hidden = true; });
+  actions.append(retry, bundle, close);
+  box.append(h, ol, r, actions);
 }
 
 function onAdapterEvent(type, detail) {
