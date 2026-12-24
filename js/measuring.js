@@ -418,6 +418,7 @@ export function initMeasuring(ctx) {
       $('uds-export').disabled = !st.rows.length;
       $('scan-export').disabled = !st.scan.found.size;
     },
+    get active() { return st.logging || st.scan.running; },
     onDisconnect() {
       st.logging = false;
       st.scan.running = false;

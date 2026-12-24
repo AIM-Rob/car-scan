@@ -12,17 +12,6 @@ export function explainConnectError(err, stage = 'other', kind = 'ble') {
   const msg = String(err?.message ?? err ?? '');
   const raw = `${name}: ${msg}`.trim();
 
-  if (stage === 'browser' || /bluetooth.*not (available|supported)|reading 'requestDevice'|navigator\.bluetooth/i.test(msg)) {
-    return {
-      title: 'This browser can\'t use Bluetooth.',
-      steps: [
-        'On Android: open the page in Google Chrome (not Samsung Internet or Firefox).',
-        'On a laptop: use Chrome or Edge.',
-        'On iPhone/iPad: Safari and Chrome can\'t use Bluetooth from a web page. The "Bluefy" browser app supports it and may work, or use an Android phone or laptop.',
-      ],
-      raw,
-    };
-  }
   if (name === 'NotFoundError' && /cancel/i.test(msg)) {
     return {
       title: 'No adapter was chosen.',
@@ -34,6 +23,18 @@ export function explainConnectError(err, stage = 'other', kind = 'ble') {
     return {
       title: 'The phone\'s Bluetooth isn\'t available.',
       steps: ['Turn Bluetooth ON (and Location, on older Android).', 'Give Chrome the "Nearby devices" permission: Android Settings → Apps → Chrome → Permissions.'],
+      raw,
+    };
+  }
+  // After the NotFoundError checks: "Bluetooth adapter not available" means Bluetooth is off, not an unsupported browser.
+  if (stage === 'browser' || /bluetooth.*not (available|supported)|reading 'requestDevice'|navigator\.bluetooth/i.test(msg)) {
+    return {
+      title: 'This browser can\'t use Bluetooth.',
+      steps: [
+        'On Android: open the page in Google Chrome (not Samsung Internet or Firefox).',
+        'On a laptop: use Chrome or Edge.',
+        'On iPhone/iPad: Safari and Chrome can\'t use Bluetooth from a web page. The "Bluefy" browser app supports it and may work, or use an Android phone or laptop.',
+      ],
       raw,
     };
   }

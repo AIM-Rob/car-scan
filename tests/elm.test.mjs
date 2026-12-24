@@ -52,3 +52,24 @@ test('reports a stall after 3 timeouts and recovery after', async () => {
   await elm.send('0100');
   assert.ok(events.includes('recovered'));
 });
+
+test('ATI version banner is not mistaken for an unsolicited reset', async () => {
+  const events = [];
+  const t = fake({ ATI: 'ELM327 v2.2' });
+  const elm = new Elm327(t, { onEvent: (e) => events.push(e) });
+  assert.match(await elm.send('ATI'), /ELM327 v2\.2/);
+  assert.deepEqual(events, []);
+  assert.deepEqual(t.sent, ['ATI']);
+});
+
+test('a late reply to a timed-out command does not answer the next command', async () => {
+  const t = { sent: [], onData(cb) { this.cb = cb; }, async write(text) {
+    const cmd = text.trim();
+    this.sent.push(cmd);
+    if (cmd === '0902') setTimeout(() => this.cb('7E8 04 49 02 01 41\r\r>'), 60); // arrives after the timeout
+    if (cmd === '010C') setTimeout(() => this.cb('7E8 04 41 0C 0C 30\r\r>'), 80);
+  } };
+  const elm = new Elm327(t);
+  await assert.rejects(elm.send('0902', 20));
+  assert.match(await elm.send('010C'), /41 0C/);
+});

@@ -80,7 +80,7 @@ export function initFaultScan(ctx) {
         $('vw-summary').textContent = `Reading ${m.addr} ${m.name}… (${i + 1}/${MODULES.length})`;
         await targetModule(ctx.elm(), m);
         let res = null;
-        try { res = parseUdsDtcs(parseResponse(await ctx.elm().send(READ_DTCS, 3000)).messages, m.res); } catch {}
+        try { res = parseUdsDtcs(parseResponse(await ctx.elm().send(READ_DTCS, 3000, m.req)).messages, m.res); } catch {}
         if (res) { results.push({ m, res }); render(); }
       }
     } catch (e) {
@@ -96,16 +96,16 @@ export function initFaultScan(ctx) {
   async function clearOne(r) {
     const elm = ctx.elm();
     await targetModule(elm, r.m);
-    let c = parseClear(parseResponse(await elm.send(CLEAR_DTCS, 5000)).messages, r.m.res);
+    let c = parseClear(parseResponse(await elm.send(CLEAR_DTCS, 5000, r.m.req)).messages, r.m.res);
     if (c && !c.ok && [0x7f, 0x7e, 0x11].includes(c.nrc)) {
       // Some modules only accept a clear in the extended diagnostic session.
-      await elm.send('1003', 3000);
-      c = parseClear(parseResponse(await elm.send(CLEAR_DTCS, 5000)).messages, r.m.res);
-      await elm.send('1001', 3000);
+      await elm.send('1003', 3000, r.m.req);
+      c = parseClear(parseResponse(await elm.send(CLEAR_DTCS, 5000, r.m.req)).messages, r.m.res);
+      await elm.send('1001', 3000, r.m.req);
     }
     if (!c?.ok) { r.note = `Clear refused: ${c?.text ?? 'no reply'}`; return; }
     await sleep(3000);
-    const after = parseUdsDtcs(parseResponse(await elm.send(READ_DTCS, 3000)).messages, r.m.res);
+    const after = parseUdsDtcs(parseResponse(await elm.send(READ_DTCS, 3000, r.m.req)).messages, r.m.res);
     const before = r.res.dtcs.map((d) => ({ code: d.full }));
     const now = after?.ok ? after.dtcs : [];
     const cmp = compareAfterClear(before, now.map((d) => ({ code: d.full })));
@@ -148,7 +148,7 @@ export function initFaultScan(ctx) {
     try {
       await targetModule(ctx.elm(), r.m);
       for (const [sub, name] of [['06', 'Extended data'], ['04', 'Snapshot (freeze frame)']]) {
-        const rec = parseDtcRecord(parseResponse(await ctx.elm().send(dtcRecordRequest(d, sub), 3000)).messages, sub, r.m.res);
+        const rec = parseDtcRecord(parseResponse(await ctx.elm().send(dtcRecordRequest(d, sub), 3000, r.m.req)).messages, sub, r.m.res);
         lines.push(`${name}: ${rec?.ok ? (rec.raw.length ? rec.raw.map((x) => hex(x)).join(' ') : 'empty') : `not available (${rec?.text ?? 'no reply'})`}`);
       }
     } catch (e) {

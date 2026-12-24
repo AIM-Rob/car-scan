@@ -5,7 +5,7 @@ import { initSelfTest } from './selftest.js';
 import { explainConnectError } from './connerr.js';
 import { Elm327 } from './elm327.js';
 import {
-  PIDS, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
+  PIDS, engineFirst, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
   parseDtcs, describeDtc, parseMode06, misfireCounts, MISFIRE_MIDS, assessInjector,
 } from './obd.js';
 import { LineChart } from './chart.js';
@@ -94,7 +94,8 @@ function setEnabled() {
   $('dtc-read').disabled = !idle || state.polling;
   $('dtc-clear').disabled = !idle || state.polling;
   $('mf-read').disabled = !idle;
-  $('can-start').disabled = !c || state.polling;
+  // Another feature holding the adapter (module/fault scan, self-test) must finish before ATMA.
+  $('can-start').disabled = !c || state.polling || (state.busy && !state.can.running);
   $('term-in').disabled = !idle || state.polling;
   $('term-send').disabled = !idle || state.polling;
   $('live-export').disabled = !state.rows.length;
@@ -105,9 +106,11 @@ function setEnabled() {
   document.body.classList.toggle('connected', c);
   measuring?.setEnabled(idle);
   diagnoseUi?.setEnabled(idle);
-  modulesUi?.setEnabled(idle && !state.polling);
-  faultScanUi?.setEnabled(idle && !state.polling);
-  selfTestUi?.setEnabled(idle && !state.polling);
+  // These retarget the adapter (ATSH/ATCRA to one module), so nothing else may be talking to the car.
+  const exclusive = idle && !state.polling && !diagnoseUi?.running && !measuring?.active;
+  modulesUi?.setEnabled(exclusive);
+  faultScanUi?.setEnabled(exclusive);
+  selfTestUi?.setEnabled(exclusive);
   $('baud').disabled = c;
   $('ble-all').disabled = c;
 }
@@ -136,7 +139,19 @@ function checkCompat() {
 
 // ---------- connection ----------
 
+let connecting = false;
+
 async function connect() {
+  if (connecting) return; // a second tap while Bluetooth is still connecting would start a parallel session
+  connecting = true;
+  $('connect-btn').disabled = true;
+  try { await doConnect(); } finally {
+    connecting = false;
+    $('connect-btn').disabled = false;
+  }
+}
+
+async function doConnect() {
   const kind = $('transport').value;
   const t = kind === 'serial' ? new SerialTransport(Number($('baud').value))
     : kind === 'ble' ? new BleTransport({ showAll: $('ble-all').checked, log: (line) => onTraffic('ble', line) })
@@ -227,7 +242,7 @@ async function probeSupported() {
   for (const base of [0x00, 0x20, 0x40, 0x60]) {
     try {
       const { messages } = parseResponse(await obd(`01${hex(base)}`, 6000));
-      const m = messages.find((x) => x.data[0] === 0x41 && x.data[1] === base);
+      const m = engineFirst(messages.filter((x) => x.data[0] === 0x41 && x.data[1] === base))[0];
       if (!m) break;
       decodeSupported(base, m.data.slice(2)).forEach((p) => sup.add(p));
       if (!sup.has(base + 0x20)) break;
@@ -935,7 +950,7 @@ $('log-bundle').addEventListener('click', downloadDebugBundle);
 faultScanUi = initFaultScan({
   elm: () => state.elm,
   connected: () => state.connected,
-  idle: () => state.connected && !state.busy && !state.polling,
+  idle: () => state.connected && !state.busy && !state.polling && !diagnoseUi?.running && !measuring?.active,
   setBusy: (b) => { state.busy = b; setEnabled(); },
   setStatus,
   logClear: addClearLog,

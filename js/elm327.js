@@ -44,6 +44,13 @@ export class Elm327 {
       return;
     }
     const idx = this.buffer.indexOf('>');
+    if (idx >= 0 && !this.pending) {
+      // Late reply to a command that already timed out: discard it so it can't answer the next one.
+      this.buffer = this.buffer.slice(idx + 1);
+      this.stale = false;
+      this._staleDrained?.();
+      return;
+    }
     if (idx >= 0 && this.pending) {
       const text = this.buffer.slice(0, idx);
       this.buffer = this.buffer.slice(idx + 1);
@@ -62,11 +69,22 @@ export class Elm327 {
       this.buffer = '';
       const timer = setTimeout(() => {
         this.pending = null;
+        this.stale = true; // its reply may still arrive (slow BLE link)
         reject(new Error(`Timeout waiting for reply to "${cmd}"`));
       }, timeout);
       this.pending = { resolve, reject, timer };
       this.onTraffic('tx', cmd);
       this.t.write(`${cmd}\r`).catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
+    });
+  }
+
+  /** After a timeout, give the late reply a moment to arrive and be discarded before sending again. */
+  _drainStale(ms = 400) {
+    if (!this.stale) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); this._staleDrained = null; this.stale = false; this.buffer = ''; resolve(); };
+      const timer = setTimeout(done, ms);
+      this._staleDrained = done;
     });
   }
 
@@ -79,6 +97,7 @@ export class Elm327 {
     const compact = cmd.replace(/\s+/g, '').toUpperCase();
     const isAt = compact.startsWith('AT');
     const run = async () => {
+      await this._drainStale();
       if (header && header !== this.header) {
         await this._exec(`ATSH${header}`, 2000);
         this.header = header;
@@ -96,7 +115,8 @@ export class Elm327 {
         // Drop an echoed command line (adapter ignored ATE0 or was reset).
         r = r.split(/\r/).filter((l) => l.replace(/\s+/g, '').toUpperCase() !== compact).join('\r');
         // Unsolicited reset: a voltage dip (cranking) can reboot the adapter, losing our settings.
-        if (compact !== 'ATZ' && compact !== 'ATWS' && /LV RESET|ELM327 v\d/i.test(r)) {
+        // ATI (and the empty wake-up command) answer with the version banner by design: not a reset.
+        if (!['ATZ', 'ATWS', 'ATI', ''].includes(compact) && /LV RESET|ELM327 v\d/i.test(r)) {
           this.onEvent('reset');
           await this._reapplySettings();
           if (attempt === 0) continue;
@@ -132,7 +152,8 @@ export class Elm327 {
   async init(log = () => {}, { soft = false } = {}) {
     let version;
     if (soft) {
-      try { await this.send('', 1500); } catch { /* wake-up: some adapters stay silent */ }
+      // Wake-up. Not a bare CR: an ELM327 repeats its previous command on an empty line (ATMA, 04…).
+      try { await this.send('ATE0', 1500); } catch { /* some adapters stay silent */ }
       let ati;
       for (let attempt = 1; ; attempt++) {
         try { ati = await this.send('ATI', 4000); break; } catch (e) { if (attempt >= 2) throw e; log('No answer yet, retrying…'); }
@@ -172,9 +193,11 @@ export class Elm327 {
   /** Any character sent to the ELM327 stops monitor mode; it then prints '>' */
   async stopMonitor() {
     if (!this.monitor) return;
+    const m = this.monitor;
     await this.t.write('\r');
     await Promise.race([this.monitorDone, new Promise((r) => setTimeout(r, 2000))]);
-    this.monitor = null;
     this.buffer = '';
+    // No '>' arrived in time: end the session ourselves so the caller's onEnd still runs.
+    if (this.monitor === m) { this.monitor = null; m.done(); }
   }
 }

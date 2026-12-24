@@ -161,7 +161,7 @@ export function initSelfTest(ctx) {
       const bcm = MODULES.find((m) => m.addr === '09');
       try {
         await targetModule(elm, bcm);
-        const r = parseReadDid(parseResponse(await send('22F187', 3000)).messages, 'F187', bcm.res);
+        const r = parseReadDid(parseResponse(await send('22F187', 3000, bcm.req)).messages, 'F187', bcm.res);
         set('modules', r?.ok ? 'pass' : 'warn', r?.ok ? `Central electrics answered: ${decodeDid(r.data, { type: 'ascii' }).text} (multi-frame reply OK)` : `Central electrics didn't answer (${r?.text ?? 'no reply'})`);
       } finally {
         await restoreDefault(elm);
