@@ -163,6 +163,9 @@ button.mark-btn:active { transform: scale(0.97); }
 .conn-help .mono { font-size: 12px; margin-top: 4px; word-break: break-word; }
 .conn-help .toolbar { margin: 8px 0 0; }
 
+.build { display: block; margin: 2px 0 0 !important; font-size: 11px; }
+.update-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-color: var(--series-1); }
+
 /* ---------- diagnose ---------- */
 .dx-steps { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
 .dx-steps li { display: grid; grid-template-columns: 24px minmax(160px, 260px) 1fr; gap: 8px; align-items: baseline; padding: 8px 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; }
@@ -216,7 +219,7 @@ td.dx-hot { color: var(--critical); font-weight: 700; }
   .connect label, .connect select { width: 100%; }
   .connect button { grid-column: span 2; padding: 10px; }
   body.connected .connect label { display: none; }
-  body.connected h1 small { display: none; }
+  body.connected h1 small:not(.build) { display: none; }
   body.connected .topbar { flex-direction: row; align-items: center; }
   body.connected .connect { display: block; }
   main { padding: 12px; }

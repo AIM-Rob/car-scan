@@ -88,6 +88,10 @@ Live site: https://aim-rob.github.io/car-scan/ (GitHub Pages, deployed on push t
   .github/workflows/pages.yml.** `tests/sw.test.mjs` fails if you forget. Bump `CACHE` when changing caching.
 - `js/simulator.js`: fake adapter/ECU implementing the same transport interface. Answers the
   OBDb injection-deviation DIDs with cylinder 3 at +2.4.
+- `js/version.js` + deploy stamp: pages.yml replaces `__BUILD__` in index.html's `<meta name="build">` with
+  "<sha7> <UTC time>" and writes `version.json`. The app shows "Version …" under the title, and shows an
+  update banner when version.json names a newer build (checked on load, every 30 min, on tab focus).
+  Locally the page is unstamped → "Development build". Version is in debug bundles and self-test reports.
 - `js/chart.js`: tiny canvas line chart with shared crosshair.
 - `js/app.js`: UI wiring and state.
 

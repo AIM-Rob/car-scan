@@ -1,6 +1,6 @@
 // Offline support: network-first for everything same-origin, falling back to the cache.
 // Online you always get the latest deploy; offline (garage, no signal) the last copy still works.
-const CACHE = 'car-scan-v9';
+const CACHE = 'car-scan-v10';
 const SHELL = [
   './',
   'index.html',
@@ -24,6 +24,7 @@ const SHELL = [
   'js/simulator.js',
   'js/transport.js',
   'js/uds.js',
+  'js/version.js',
   'js/vwdtc.js',
   'profiles/golf-mk7-tdi.json',
   'icons/icon-192.png',

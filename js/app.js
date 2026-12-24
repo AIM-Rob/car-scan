@@ -3,6 +3,7 @@ import { SimulatorTransport } from './simulator.js';
 import { ReplayTransport } from './replay.js';
 import { initSelfTest } from './selftest.js';
 import { explainConnectError } from './connerr.js';
+import { parseBuild, formatBuild, isNewer } from './version.js';
 import { Elm327 } from './elm327.js';
 import {
   PIDS, engineFirst, INJECTOR_PRESET, DIESEL_PRESET, FREEZE_PIDS, decodeFreezeFrame, hex, parseResponse, parseElmLines, decodePid, decodeMultiPid, decodeSupported,
@@ -907,6 +908,24 @@ let faultScanUi = null;
 let selfTestUi = null;
 
 /** Everything useful for reproducing a problem: report, settings, saved results, traffic log. */
+const BUILD = parseBuild(document.querySelector('meta[name="build"]')?.content);
+
+/** Show this page's version, and offer a reload if a newer build has been deployed since it loaded. */
+async function checkForUpdate() {
+  $('build').textContent = BUILD ? `Version ${formatBuild(BUILD)}` : formatBuild(null);
+  if (!BUILD || !navigator.onLine) return;
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const v = await res.json();
+    const latest = parseBuild(`${v.commit} ${v.built}`);
+    if (isNewer(BUILD, latest)) {
+      $('update-when').textContent = ` (${formatBuild(latest)})`;
+      $('update-banner').hidden = false;
+    }
+  } catch { /* offline or no version.json: nothing to compare */ }
+}
+
 function buildDebugBundle() {
   const ls = {};
   for (const k of ['carscan.reports', 'carscan.udsProfile', 'carscan.backleak', 'carscan.clearLog', 'carscan.codingBackups', 'carscan.selftest']) {
@@ -916,6 +935,7 @@ function buildDebugBundle() {
     app: 'car-scan',
     created: new Date().toISOString(),
     page: location.href,
+    build: BUILD ?? 'development',
     userAgent: navigator.userAgent,
     status: $('status').textContent,
     settings: { engine: state.engine, transport: $('transport').value, batch: $('live-batch').checked },
@@ -943,6 +963,7 @@ selfTestUi = initSelfTest({
   setBusy: (b) => { state.busy = b; setEnabled(); },
   setStatus,
   transportLabel: () => state.transport?.label ?? '?',
+  version: () => (BUILD ? `${BUILD.commit} ${BUILD.built}` : 'development'),
   saveSelfTest: (r) => { state.lastSelfTest = r; localStorage.setItem('carscan.selftest', JSON.stringify(r)); },
 });
 $('st-bundle').addEventListener('click', downloadDebugBundle);
@@ -1007,3 +1028,13 @@ $('install-btn').addEventListener('click', async () => {
   installPrompt = null;
   $('install-btn').hidden = true;
 });
+
+// ---------- version / updates ----------
+$('update-reload').addEventListener('click', async () => {
+  if (state.connected && !confirm('Reloading disconnects the adapter. Reload now?')) return;
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+  location.reload();
+});
+checkForUpdate();
+setInterval(checkForUpdate, 30 * 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
