@@ -34,7 +34,7 @@ export function summariseSelfTest(checks) {
 export function reportText(meta, checks, order) {
   const s = summariseSelfTest(checks);
   const icon = { pass: '✓', warn: '!', fail: '✗', skip: '–' };
-  const out = [`Car Scan self-test · ${new Date(meta.when).toISOString()}`, `Adapter: ${meta.adapter} · Transport: ${meta.transport}`, '', s.verdict, ''];
+  const out = [`Car Scan self-test · ${new Date(meta.when).toISOString()}${meta.version ? ` · app ${meta.version}` : ''}`, `Adapter: ${meta.adapter} · Transport: ${meta.transport}`, '', s.verdict, ''];
   for (const l of s.lines) out.push(`${l.works ? '✓' : '✗'} ${l.what}${l.note ? ` (${l.note})` : ''}`);
   out.push('', 'Checks:');
   for (const [id, label] of order) { const c = checks[id]; if (c) out.push(`${icon[c.status]} ${label}: ${c.detail}`); }
@@ -170,7 +170,7 @@ export function initSelfTest(ctx) {
       if (e.message !== 'stop') ctx.setStatus(`Self-test: ${e.message}`, 'err');
       for (const [id] of ORDER) if (!checks[id]) checks[id] = { status: 'skip', detail: 'Not run' };
     } finally {
-      meta = { when: Date.now(), adapter: checks.adapter?.detail ?? '?', transport: ctx.transportLabel() };
+      meta = { when: Date.now(), adapter: checks.adapter?.detail ?? '?', transport: ctx.transportLabel(), version: ctx.version?.() };
       ctx.saveSelfTest({ meta, checks, text: reportText(meta, checks, ORDER) });
       running = false;
       ctx.setBusy(false);

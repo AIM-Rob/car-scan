@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Car Scan – Golf Mk7 OBD &amp; CAN logger</title>
   <meta name="theme-color" content="#191919">
+  <meta name="build" content="__BUILD__">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
@@ -12,7 +13,7 @@
 </head>
 <body>
   <header class="topbar">
-    <h1>Car Scan <small>Golf Mk7 · OBD-II &amp; CAN logger</small></h1>
+    <h1>Car Scan <small>Golf Mk7 · OBD-II &amp; CAN logger</small> <small id="build" class="build" title="App version: deploy date and build code"></small></h1>
     <div class="connect">
       <label>Engine
         <select id="engine">
@@ -43,6 +44,10 @@
   </header>
 
   <div id="status" class="status" role="status">Not connected.</div>
+  <div id="update-banner" class="banner info update-banner" role="status" hidden>
+    <span>A newer version of Car Scan is available<span id="update-when"></span>.</span>
+    <button id="update-reload" class="primary">Reload now</button>
+  </div>
   <div id="conn-help" class="banner warn conn-help" role="alert" hidden></div>
   <div id="compat" class="banner warn" hidden></div>
 
